@@ -1,4 +1,4 @@
-import { projectPreviewThreads, type SandboxCapture } from "@open-azdo/sandbox/capture"
+import { decodeSandboxCapture, projectPreviewThreads, type SandboxCapture } from "@open-azdo/sandbox/capture"
 
 const actions: SandboxCapture["review"]["actions"] = [
   {
@@ -114,7 +114,7 @@ const baselineThreads: SandboxCapture["baselineThreads"] = [
   },
 ]
 
-export const demoCapture: SandboxCapture = {
+export const demoCapture: SandboxCapture = decodeSandboxCapture({
   schemaVersion: 2,
   capturedAt: "2026-03-22T10:30:00.000Z",
   workspaceMode: "temporary",
@@ -564,6 +564,6 @@ export const demoCapture: SandboxCapture = {
     },
     summaryContent: "## open-azdo review\n\nVerdict: **concerns**\n\n1 high-severity finding remains open.",
     actions,
-    previewThreads: projectPreviewThreads(baselineThreads, actions),
+    previewThreads: projectPreviewThreads(baselineThreads, actions, "2026-03-22T10:30:00.000Z"),
   },
-}
+})

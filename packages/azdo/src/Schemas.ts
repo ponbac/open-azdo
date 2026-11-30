@@ -1,9 +1,89 @@
-import { Effect, Match, Option, Schema } from "effect"
+import { Effect, Match, Option, Schema, SchemaGetter } from "effect"
+
+const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
+const isHttpCollectionUrl = (value: string): boolean => {
+  if (value.includes("?") || value.includes("#")) {
+    return false
+  }
+
+  try {
+    const url = new URL(value)
+
+    return (url.protocol === "http:" || url.protocol === "https:") && url.search === "" && url.hash === ""
+  } catch {
+    return false
+  }
+}
+
+/** Non-empty Azure DevOps organization name. */
+export const OrganizationName = NonEmptyString.pipe(Schema.brand("OrganizationName"))
+
+export type OrganizationName = typeof OrganizationName.Type
+
+/** Non-empty Azure DevOps project name. */
+export const ProjectName = NonEmptyString.pipe(Schema.brand("ProjectName"))
+
+export type ProjectName = typeof ProjectName.Type
+
+/** Validated HTTP(S) Azure DevOps collection base URL without surrounding whitespace, trailing slashes, queries, or fragments. */
+export const CollectionUrl = NonEmptyString.check(
+  Schema.isTrimmed(),
+  Schema.makeFilter(isHttpCollectionUrl, {
+    identifier: "HttpCollectionUrl",
+    expected: "an http or https URL without query parameters or fragments",
+  }),
+  Schema.makeFilter((value) => !value.endsWith("/"), {
+    identifier: "NormalizedCollectionUrl",
+    expected: "a collection URL without trailing slashes",
+  }),
+).pipe(Schema.brand("CollectionUrl"))
+
+export type CollectionUrl = typeof CollectionUrl.Type
+
+/** Trims surrounding whitespace, strips trailing slashes, and validates an HTTP(S) Azure DevOps collection URL. */
+export const CollectionUrlFromString = Schema.String.pipe(
+  Schema.decodeTo(CollectionUrl, {
+    decode: SchemaGetter.transform((value) => value.trim().replace(/\/+$/, "")),
+    encode: SchemaGetter.passthrough(),
+  }),
+)
+
+/** Non-empty Azure DevOps Git repository identifier. */
+export const RepositoryId = NonEmptyString.pipe(Schema.brand("RepositoryId"))
+
+export type RepositoryId = typeof RepositoryId.Type
+
+/** Positive integer Azure DevOps pull-request identifier. */
+export const PullRequestId = PositiveInt.pipe(Schema.brand("PullRequestId"))
+
+export type PullRequestId = typeof PullRequestId.Type
+
+/** Positive integer Azure DevOps pull-request discussion thread identifier. */
+export const ThreadId = PositiveInt.pipe(Schema.brand("ThreadId"))
+
+export type ThreadId = typeof ThreadId.Type
+
+/** Positive integer Azure DevOps pull-request thread comment identifier. */
+export const CommentId = PositiveInt.pipe(Schema.brand("CommentId"))
+
+export type CommentId = typeof CommentId.Type
+
+/** Positive integer Azure DevOps work-item identifier. */
+export const WorkItemId = PositiveInt.pipe(Schema.brand("WorkItemId"))
+
+export type WorkItemId = typeof WorkItemId.Type
+
+/** Trimmed, non-empty Azure DevOps authenticated user identity identifier. */
+export const IdentityId = Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty()).pipe(Schema.brand("IdentityId"))
+
+export type IdentityId = typeof IdentityId.Type
 
 /** Token-authoritative connection data; missing or blank authenticated identities cannot establish ownership. */
 export const ConnectionDataResponseSchema = Schema.Struct({
   authenticatedUser: Schema.Struct({
-    id: Schema.Trim.check(Schema.isNonEmpty()),
+    id: Schema.Trim.pipe(Schema.decodeTo(IdentityId)),
   }),
 })
 
@@ -34,7 +114,7 @@ const PullRequestCommitRefSchema = Schema.Struct({
 })
 
 export const PullRequestMetadataResponseSchema = Schema.Struct({
-  pullRequestId: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+  pullRequestId: Schema.optionalKey(Schema.NullOr(PullRequestId)),
   title: Schema.String,
   description: Schema.optionalKey(Schema.NullOr(Schema.String)),
   url: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -49,7 +129,7 @@ export const PullRequestMetadataResponseSchema = Schema.Struct({
 export const PullRequestWorkItemsResponseSchema = Schema.Array(PullRequestWorkItemRefSchema)
 
 export type PullRequestMetadata = {
-  readonly pullRequestId?: number | undefined
+  readonly pullRequestId?: PullRequestId | undefined
   readonly title: string
   readonly description: string
   readonly url?: string | undefined
@@ -57,7 +137,7 @@ export type PullRequestMetadata = {
   readonly targetRefName?: string | undefined
   readonly createdByDisplayName?: string | undefined
   readonly repository?: {
-    readonly id?: string | undefined
+    readonly id?: RepositoryId | undefined
     readonly name?: string | undefined
     readonly remoteUrl?: string | undefined
     readonly webUrl?: string | undefined
@@ -85,20 +165,20 @@ const ThreadCommentTypeSchema = Schema.Union([
 
 const NullableIntSchema = Schema.NullOr(Schema.Int)
 
+export const ExistingThreadCommentSchema = Schema.Struct({
+  id: CommentId,
+  content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  publishedDate: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  isDeleted: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  commentType: Schema.optionalKey(Schema.NullOr(ThreadCommentTypeSchema)),
+  author: Schema.optionalKey(Schema.NullOr(IdentityRefSchema)),
+})
+
 export const ExistingThreadSchema = Schema.Struct({
-  id: Schema.Int,
+  id: ThreadId,
   isDeleted: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   status: Schema.optionalKey(Schema.NullOr(ExistingThreadStatusSchema)),
-  comments: Schema.Array(
-    Schema.Struct({
-      id: Schema.Int,
-      content: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      publishedDate: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      isDeleted: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
-      commentType: Schema.optionalKey(Schema.NullOr(ThreadCommentTypeSchema)),
-      author: Schema.optionalKey(Schema.NullOr(IdentityRefSchema)),
-    }),
-  ),
+  comments: Schema.Array(ExistingThreadCommentSchema),
   threadContext: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -178,7 +258,7 @@ const WorkItemRelationSchema = Schema.Struct({
 })
 
 export const WorkItemBatchItemSchema = Schema.Struct({
-  id: Schema.Int,
+  id: WorkItemId,
   fields: Schema.optionalKey(WorkItemFieldsSchema),
   relations: Schema.optionalKey(Schema.NullOr(Schema.Array(WorkItemRelationSchema))),
 })
@@ -218,12 +298,12 @@ export const PullRequestWorkItemCommentSchema = Schema.Struct({
 })
 
 export const PullRequestWorkItemRelationSchema = Schema.Struct({
-  id: Schema.Int,
+  id: WorkItemId,
   title: Schema.optionalKey(Schema.String),
 })
 
 export const PullRequestWorkItemSchema = Schema.Struct({
-  id: Schema.Int,
+  id: WorkItemId,
   title: Schema.String,
   workItemType: Schema.String,
   state: Schema.String,
@@ -237,7 +317,7 @@ export const PullRequestWorkItemSchema = Schema.Struct({
   reproStepsMarkdown: Schema.optionalKey(Schema.String),
   parent: Schema.optionalKey(
     Schema.Struct({
-      id: Schema.Int,
+      id: WorkItemId,
       title: Schema.optionalKey(Schema.String),
     }),
   ),
@@ -246,7 +326,7 @@ export const PullRequestWorkItemSchema = Schema.Struct({
 })
 
 export type PullRequestWorkItem = {
-  readonly id: number
+  readonly id: WorkItemId
   readonly title: string
   readonly workItemType: string
   readonly state: string
@@ -259,11 +339,11 @@ export type PullRequestWorkItem = {
   readonly acceptanceCriteriaMarkdown?: string | undefined
   readonly reproStepsMarkdown?: string | undefined
   readonly parent?: {
-    readonly id: number
+    readonly id: WorkItemId
     readonly title?: string | undefined
   }
   readonly related: ReadonlyArray<{
-    readonly id: number
+    readonly id: WorkItemId
     readonly title?: string | undefined
   }>
   readonly recentComments: ReadonlyArray<{

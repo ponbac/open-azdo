@@ -307,11 +307,12 @@ export const resolveReviewedSourceCommit = ({ workspace, sourceCommitId }: Resol
       candidate,
     ]).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new MissingGitHistoryError({
             message: `Could not resolve reviewed source commit ${candidate}.`,
             remediation:
               "Use `checkout: self` with `fetchDepth: 0` so the pull request source commit is available locally.",
+            cause,
           }),
       ),
     )
@@ -397,6 +398,7 @@ const parseDiffStatus = Effect.fn("Git.parseDiffStatus")(function* (output: stri
   const renamedFromByFile = new Map<string, string>()
 
   const invalidMetadata = new GitCommandError({
+    message: "Git.resolveDiffRange.fileStatus returned malformed file-status metadata.",
     operation: "Git.resolveDiffRange.fileStatus",
     command: "git diff --name-status -z --find-renames",
     cwd: workspace,

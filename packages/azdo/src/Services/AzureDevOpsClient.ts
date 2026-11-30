@@ -3,7 +3,15 @@ import type { Effect, Redacted } from "effect"
 
 import type { AzureContext } from "../context"
 import type { AzureDevOpsDecodeError, AzureDevOpsHttpError } from "../errors"
-import type { ExistingThread, PullRequestMetadata, PullRequestWorkItem, PullRequestWorkItemRef } from "../Schemas"
+import type {
+  CommentId,
+  ExistingThread,
+  IdentityId,
+  PullRequestMetadata,
+  PullRequestWorkItem,
+  PullRequestWorkItemRef,
+  ThreadId,
+} from "../Schemas"
 
 export type AzureRequestContext = {
   readonly context: AzureContext
@@ -14,13 +22,13 @@ export type AzureRequestContext = {
 export type WritableThreadStatus = 1 | 2
 
 export type UpdateThreadStatusInput = AzureRequestContext & {
-  readonly threadId: number
+  readonly threadId: ThreadId
   readonly status: WritableThreadStatus
 }
 
 export type UpdateCommentInput = AzureRequestContext & {
-  readonly threadId: number
-  readonly commentId: number
+  readonly threadId: ThreadId
+  readonly commentId: CommentId
   readonly content: string
 }
 
@@ -45,7 +53,7 @@ export interface AzureDevOpsClientService {
   /** Resolves the token's authenticated identity; failure cannot authorize existing managed comments. */
   readonly getAuthenticatedIdentity: (
     input: AzureRequestContext,
-  ) => Effect.Effect<string, AzureDevOpsHttpError | AzureDevOpsDecodeError>
+  ) => Effect.Effect<IdentityId, AzureDevOpsHttpError | AzureDevOpsDecodeError>
   readonly getPullRequestMetadata: (
     input: AzureRequestContext,
   ) => Effect.Effect<PullRequestMetadata, AzureDevOpsHttpError | AzureDevOpsDecodeError>

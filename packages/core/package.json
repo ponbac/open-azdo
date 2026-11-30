@@ -19,8 +19,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.1.0",
+    "@effect/platform-bun": "4.1.7",
     "@opencode/client": "2.2.3",
-    "effect": "4.1.0"
+    "effect": "4.1.7"
   }
 }

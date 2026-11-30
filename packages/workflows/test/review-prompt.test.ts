@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 import * as Duration from "effect/Duration"
 
+import { ThreadId, WorkItemId } from "@open-azdo/azdo/schemas"
 import { BaseRuntimeLayer } from "@open-azdo/core/base-runtime"
 import type { ReviewContext } from "../src/review/ReviewContext"
 import { buildReviewPrompt } from "../src/review/ReviewPrompt"
@@ -28,7 +29,7 @@ const reviewContext: ReviewContext = {
     omittedCount: 0,
     items: [
       {
-        id: 7,
+        id: ThreadId.make(7),
         status: "active",
         filePath: "/src/example.ts",
         line: 2,
@@ -55,7 +56,7 @@ const reviewContext: ReviewContext = {
     omittedCount: 0,
     items: [
       {
-        id: 12,
+        id: ThreadId.make(12),
         status: "fixed",
         resolution: "resolved",
         filePath: "src/legacy.ts",
@@ -70,7 +71,7 @@ const reviewContext: ReviewContext = {
   managedFindingCandidates: {
     items: [
       {
-        id: 7,
+        id: ThreadId.make(7),
         filePath: "src/example.ts",
         line: 2,
         updatedAt: "2026-03-21T11:00:00.000Z",
@@ -86,7 +87,7 @@ const reviewContext: ReviewContext = {
     omittedCount: 0,
     items: [
       {
-        id: 123,
+        id: WorkItemId.make(123),
         title: "Bug",
         workItemType: "Bug",
         state: "Active",

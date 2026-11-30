@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { join, resolve } from "node:path"
 import * as ConfigProvider from "effect/ConfigProvider"
-import { Effect, Layer, Option, Result } from "effect"
+import { Effect, Layer, Option, Result, Schema } from "effect"
 import * as Duration from "effect/Duration"
 
 import { inferOrganizationFromCollectionUrl } from "../src/AppConfig"
@@ -77,9 +77,9 @@ describe("config", () => {
     expect(Result.isFailure(result)).toBe(true)
 
     if (Result.isFailure(result)) {
-      expect(result.failure).toBeInstanceOf(ConfigError)
+      expect(result.failure._tag).toBe("@open-azdo/cli/ConfigError")
 
-      if (result.failure instanceof ConfigError) {
+      if (Schema.is(ConfigError)(result.failure)) {
         expect(result.failure.issues.join(" ")).toContain(issue)
       }
     }
@@ -110,7 +110,7 @@ describe("config", () => {
     expect(config.opencodeVariant).toBeUndefined()
     expect(Duration.toMillis(config.opencodeTimeout)).toBe(600_000)
     expect(Number(config.pullRequestId)).toBe(42)
-    expect(config.organization).toBe("acme")
+    expect(String(config.organization)).toBe("acme")
     expect(config.sourceCommitId).toBeUndefined()
   })
 
@@ -148,7 +148,7 @@ describe("config", () => {
     expect(config.opencodeVariant).toBe("high")
     expect(Duration.toMillis(config.opencodeTimeout)).toBe(300_000)
     expect(String(config.collectionUrl)).toBe("https://dev.azure.com/custom")
-    expect(config.organization).toBe("custom")
+    expect(String(config.organization)).toBe("custom")
   })
 
   test("prefers CLI flags over OPEN_AZDO_* values", async () => {
@@ -174,7 +174,7 @@ describe("config", () => {
     expect(config.opencodeVariant).toBe("minimal")
     expect(Duration.toMillis(config.opencodeTimeout)).toBe(3_600_000)
     expect(String(config.collectionUrl)).toBe("https://dev.azure.com/cli-org")
-    expect(config.organization).toBe("cli-org")
+    expect(String(config.organization)).toBe("cli-org")
   })
 
   test("rejects bare numeric OpenCode timeout values", async () => {
@@ -261,7 +261,7 @@ describe("config", () => {
     expect(Result.isFailure(result)).toBe(true)
 
     if (Result.isFailure(result)) {
-      expect(result.failure).toBeInstanceOf(ConfigError)
+      expect(result.failure._tag).toBe("@open-azdo/cli/ConfigError")
       expect(result.failure.issues.join(" ")).toContain(issue)
     }
   })

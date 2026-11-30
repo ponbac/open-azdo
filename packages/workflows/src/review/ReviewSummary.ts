@@ -190,6 +190,7 @@ export const decodeReviewSummaryPassOutput = (payload: Schema.Json) =>
         new ReviewOutputValidationError({
           message: "Model output did not match the ReviewSummaryPassOutput schema.",
           issues: [String(error)],
+          cause: error,
         }),
     ),
   )

@@ -4,6 +4,8 @@ import { Effect } from "effect"
 import {
   AzureDevOpsClient,
   AzureDevOpsHttpError,
+  CommentId,
+  ThreadId,
   type CreateThreadInput,
   type UpdateCommentInput,
   type UpdateThreadStatusInput,
@@ -70,7 +72,7 @@ describe("review publisher", () => {
 
   test("updates existing summary, reuses linked findings, and closes only explicitly resolved threads", async () => {
     const finding = makeReviewFinding({
-      managedFindingId: 2,
+      managedFindingId: ThreadId.make(2),
     })
 
     const staleFinding = makeReviewFinding({
@@ -90,7 +92,7 @@ describe("review publisher", () => {
         summaryContent,
         summaryVerdict: "concerns",
         inlineFindings: [finding],
-        resolvedManagedFindingIds: [3],
+        resolvedManagedFindingIds: [ThreadId.make(3)],
         reviewMode: "full",
         scopedChangedLinesByFile,
         scopedDeletedLinesByFile,
@@ -146,11 +148,11 @@ describe("review publisher", () => {
               Effect.succeed([
                 makeManagedSummaryThread(),
                 {
-                  id: 8,
+                  id: ThreadId.make(8),
                   status: failureStatus,
                   comments: [
                     {
-                      id: 80,
+                      id: CommentId.make(80),
                       author: { id: BOT_ID },
                       content: 'Failed\n<!-- open-azdo-failure:{"kind":"failure"} -->',
                     },
@@ -293,11 +295,11 @@ describe("review publisher", () => {
             listThreads: () =>
               Effect.succeed([
                 {
-                  id: 99,
+                  id: ThreadId.make(99),
                   status: 1,
                   comments: [
                     {
-                      id: 999,
+                      id: CommentId.make(999),
                     },
                   ],
                 },

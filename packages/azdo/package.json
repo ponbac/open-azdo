@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@open-azdo/core": "workspace:*",
-    "effect": "4.1.0",
+    "effect": "4.1.7",
     "turndown": "7.2.4"
   }
 }

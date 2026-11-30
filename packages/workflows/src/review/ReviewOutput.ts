@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 
+import { ThreadId } from "@open-azdo/azdo/schemas"
 import { resolveRepositoryPath } from "@open-azdo/core/paths"
 
 import { ReviewOutputValidationError } from "../errors"
@@ -95,7 +96,7 @@ export const ReviewFindingSchema = Schema.Struct({
   line: PositiveInt,
   endLine: Schema.optionalKey(PositiveInt),
   suggestion: Schema.optionalKey(NonEmptyString),
-  managedFindingId: Schema.optionalKey(PositiveInt),
+  managedFindingId: Schema.optionalKey(ThreadId),
 })
 
 export type ReviewFinding = Schema.Schema.Type<typeof ReviewFindingSchema>
@@ -103,7 +104,7 @@ export type ReviewFinding = Schema.Schema.Type<typeof ReviewFindingSchema>
 export const ReviewResultSchema = Schema.Struct({
   verdict: Schema.Literals(["pass", "concerns", "fail"]),
   findings: Schema.Array(ReviewFindingSchema),
-  resolvedManagedFindingIds: Schema.Array(PositiveInt),
+  resolvedManagedFindingIds: Schema.Array(ThreadId),
   unmappedNotes: Schema.Array(Schema.String),
 })
 
@@ -118,7 +119,7 @@ export type NormalizedReviewResult = ReviewResult & {
 export const decodeReviewResult = (
   payload: Schema.Json,
   changedLinesByFile: Map<string, Set<number>>,
-  managedFindingCandidateIds: ReadonlySet<number> = new Set<number>(),
+  managedFindingCandidateIds: ReadonlySet<ThreadId> = new Set<ThreadId>(),
 ) =>
   Schema.decodeUnknownEffect(ReviewResultSchema)(payload).pipe(
     Effect.mapError(
@@ -126,6 +127,7 @@ export const decodeReviewResult = (
         new ReviewOutputValidationError({
           message: "Model output did not match the ReviewResult schema.",
           issues: [String(error)],
+          cause: error,
         }),
     ),
     Effect.map((decoded) => normalizeReviewResult(decoded, changedLinesByFile, managedFindingCandidateIds)),
@@ -138,9 +140,9 @@ export const decodeReviewResult = (
  */
 const normalizeManagedFindingReconciliation = (
   reviewResult: ReviewResult,
-  managedFindingCandidateIds: ReadonlySet<number>,
+  managedFindingCandidateIds: ReadonlySet<ThreadId>,
 ) => {
-  const linkedManagedFindingIds = new Set<number>()
+  const linkedManagedFindingIds = new Set<ThreadId>()
 
   const findings = reviewResult.findings.map((finding) => {
     const managedFindingId = finding.managedFindingId
@@ -161,8 +163,8 @@ const normalizeManagedFindingReconciliation = (
     return finding
   })
 
-  const resolvedManagedFindingIds: number[] = []
-  const seenResolvedManagedFindingIds = new Set<number>()
+  const resolvedManagedFindingIds: ThreadId[] = []
+  const seenResolvedManagedFindingIds = new Set<ThreadId>()
 
   for (const managedFindingId of reviewResult.resolvedManagedFindingIds) {
     if (!managedFindingCandidateIds.has(managedFindingId)) {
@@ -189,7 +191,7 @@ const normalizeManagedFindingReconciliation = (
 export const normalizeReviewResult = (
   reviewResult: ReviewResult,
   changedLinesByFile: Map<string, Set<number>>,
-  managedFindingCandidateIds: ReadonlySet<number> = new Set<number>(),
+  managedFindingCandidateIds: ReadonlySet<ThreadId> = new Set<ThreadId>(),
 ): NormalizedReviewResult => {
   const normalizedReviewResult = normalizeManagedFindingReconciliation(reviewResult, managedFindingCandidateIds)
   const inlineFindings: ReviewFinding[] = []

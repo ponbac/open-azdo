@@ -20,7 +20,9 @@ import {
   ExistingThreadsResponseSchema,
   PullRequestMetadataResponseSchema,
   PullRequestWorkItemsResponseSchema,
+  RepositoryId,
   WorkItemCommentsResponseSchema,
+  WorkItemId,
   WorkItemsBatchResponseSchema,
   WorkItemIntegerSchema,
   readAssignedToDisplayName,
@@ -51,10 +53,12 @@ const normalizeOptionalString = (value: string | null | undefined) => {
   return trimmed && trimmed.length > 0 ? trimmed : undefined
 }
 
-const decodeWorkItemId = Schema.decodeUnknownOption(WorkItemIntegerSchema.check(Schema.isGreaterThan(0)))
+const decodeWorkItemId = Schema.decodeUnknownOption(WorkItemIntegerSchema.pipe(Schema.decodeTo(WorkItemId)))
+const decodeNumericWorkItemId = Schema.decodeUnknownOption(WorkItemId)
 
 /** Refines external work-item IDs with the same decimal integer policy used for sparse Azure fields. */
-const parseWorkItemId = (value: string | undefined) => Option.getOrUndefined(decodeWorkItemId(value))
+const parseWorkItemId = (value: string | undefined): WorkItemId | undefined =>
+  Option.getOrUndefined(decodeWorkItemId(value))
 
 const splitTags = (tags: string | undefined) =>
   tags
@@ -62,7 +66,7 @@ const splitTags = (tags: string | undefined) =>
     .map((tag) => tag.trim())
     .filter((tag) => tag.length > 0) ?? []
 
-const parseWorkItemIdFromUrl = (url: string | undefined): number | undefined => {
+const parseWorkItemIdFromUrl = (url: string | undefined): WorkItemId | undefined => {
   if (!url) {
     return undefined
   }
@@ -82,8 +86,11 @@ const parseWorkItemIdFromUrl = (url: string | undefined): number | undefined => 
   }
 }
 
-const readRelationWorkItemId = (relation: NonNullable<WorkItemBatchItem["relations"]>[number]) =>
-  parseWorkItemIdFromUrl(normalizeOptionalString(relation.url ?? undefined)) ?? relation.attributes?.id
+const readRelationWorkItemId = (
+  relation: NonNullable<WorkItemBatchItem["relations"]>[number],
+): WorkItemId | undefined =>
+  parseWorkItemIdFromUrl(normalizeOptionalString(relation.url ?? undefined)) ??
+  Option.getOrUndefined(decodeNumericWorkItemId(relation.attributes?.id))
 
 const readRelationWorkItemIds = (
   relations: WorkItemBatchItem["relations"],
@@ -92,7 +99,7 @@ const readRelationWorkItemIds = (
   (relations ?? [])
     .filter((relation) => relation.rel === relationType)
     .map(readRelationWorkItemId)
-    .filter((id): id is number => id !== undefined)
+    .filter((id): id is WorkItemId => id !== undefined)
 
 const selectRelationTitleIds = (workItem: WorkItemBatchItem) => [
   ...readRelationWorkItemIds(workItem.relations, "System.LinkTypes.Hierarchy-Reverse").slice(0, 1),
@@ -100,7 +107,7 @@ const selectRelationTitleIds = (workItem: WorkItemBatchItem) => [
 ]
 
 const extractRelationTitleIds = (items: ReadonlyArray<WorkItemBatchItem>) => {
-  const ids = new Set<number>()
+  const ids = new Set<WorkItemId>()
 
   for (const item of items) {
     for (const relationId of selectRelationTitleIds(item)) {
@@ -111,8 +118,8 @@ const extractRelationTitleIds = (items: ReadonlyArray<WorkItemBatchItem>) => {
   return [...ids]
 }
 
-const chunkIds = (ids: ReadonlyArray<number>, size: number) => {
-  const chunks: number[][] = []
+const chunkIds = (ids: ReadonlyArray<WorkItemId>, size: number) => {
+  const chunks: WorkItemId[][] = []
 
   for (let index = 0; index < ids.length; index += size) {
     chunks.push(ids.slice(index, index + size))
@@ -148,6 +155,7 @@ const toAzureDevOpsClientError =
         url: request.url,
         body: error.message,
         issues: [error.message],
+        cause: error,
       })
     }
 
@@ -157,6 +165,7 @@ const toAzureDevOpsClientError =
         url: request.url,
         status: error.response?.status ?? -1,
         body: error.message,
+        cause: error,
       })
     }
 
@@ -165,6 +174,7 @@ const toAzureDevOpsClientError =
       url: request.url,
       status: -1,
       body: String(error),
+      cause: error,
     })
   }
 
@@ -213,13 +223,13 @@ const withLoggedEmptyFallback = <A>(
 ): Effect.Effect<A> =>
   effect.pipe(
     Effect.catchTags({
-      AzureDevOpsHttpError: (error) =>
+      "@open-azdo/azdo/AzureDevOpsHttpError": (error) =>
         logInfo(onHttpMessage, {
           ...fields,
           status: error.status,
           url: error.url,
         }).pipe(Effect.as(empty)),
-      AzureDevOpsDecodeError: (error) =>
+      "@open-azdo/azdo/AzureDevOpsDecodeError": (error) =>
         logInfo(onDecodeMessage, {
           ...fields,
           url: error.url,
@@ -234,7 +244,7 @@ const parseWorkItemIds = Effect.fn("AzureDevOpsClient.parseWorkItemIds")(functio
   readonly context: AzureContext
   readonly workItemRefs: ReadonlyArray<PullRequestWorkItemRef>
 }) {
-  const workItemIds: number[] = []
+  const workItemIds: WorkItemId[] = []
 
   for (const workItemRef of workItemRefs) {
     const parsedId = parseWorkItemId(workItemRef.id)
@@ -275,7 +285,7 @@ const toPullRequestWorkItem = Effect.fn("AzureDevOpsClient.toPullRequestWorkItem
   comments,
 }: {
   readonly workItem: WorkItemBatchItem
-  readonly titleMap: ReadonlyMap<number, string>
+  readonly titleMap: ReadonlyMap<WorkItemId, string>
   readonly comments: PullRequestWorkItem["recentComments"]
 }) {
   const descriptionMarkdown = yield* renderWorkItemMarkdown(
@@ -363,7 +373,7 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
     ids,
     includeRelations,
   }: AzureRequestContext & {
-    readonly ids: ReadonlyArray<number>
+    readonly ids: ReadonlyArray<WorkItemId>
     readonly includeRelations: boolean
   }) {
     if (ids.length === 0) {
@@ -399,10 +409,10 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
     token,
     ids,
   }: AzureRequestContext & {
-    readonly ids: ReadonlyArray<number>
+    readonly ids: ReadonlyArray<WorkItemId>
   }) {
     if (ids.length === 0) {
-      return new Map<number, string>()
+      return new Map<WorkItemId, string>()
     }
 
     const items = yield* Effect.forEach(
@@ -420,7 +430,7 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
     return new Map(
       items
         .map((item) => [item.id, normalizeOptionalString(item.fields?.["System.Title"])] as const)
-        .filter((entry): entry is readonly [number, string] => entry[1] !== undefined),
+        .filter((entry): entry is readonly [WorkItemId, string] => entry[1] !== undefined),
     )
   })
 
@@ -429,7 +439,7 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
     token,
     workItemId,
   }: AzureRequestContext & {
-    readonly workItemId: number
+    readonly workItemId: WorkItemId
   }) {
     const client = makeAuthenticatedClient(buildProjectApiBaseUrl(context), token, httpClient)
 
@@ -479,7 +489,7 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
     token,
     ids,
   }: AzureRequestContext & {
-    readonly ids: ReadonlyArray<number>
+    readonly ids: ReadonlyArray<WorkItemId>
   }) {
     if (ids.length === 0) {
       return Array<WorkItemBatchItem>()
@@ -590,7 +600,7 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
       const remoteUrl = normalizeOptionalString(metadata.repository.remoteUrl)
       const webUrl = normalizeOptionalString(metadata.repository.webUrl)
 
-      if (id) repository = { ...repository, id }
+      if (id) repository = { ...repository, id: RepositoryId.make(id) }
 
       if (name) repository = { ...repository, name }
 
@@ -646,7 +656,7 @@ const makeAzureDevOpsClient = Effect.gen(function* () {
         onHttpMessage: "Failed to fetch linked work item titles. Continuing without relation titles.",
         onDecodeMessage: "Failed to decode linked work item titles. Continuing without relation titles.",
         fields: { referencedWorkItems: relatedIds.length },
-        empty: new Map<number, string>(),
+        empty: new Map<WorkItemId, string>(),
       },
     )
 

@@ -1,16 +1,30 @@
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import * as Duration from "effect/Duration"
+
+import { CollectionUrlFromString } from "@open-azdo/azdo/schemas"
 
 import { ConfigError } from "./errors"
 
 const DEFAULT_OPENCODE_TIMEOUT = Duration.minutes(10)
 const BARE_DURATION_REGEXP = /^-?\d+(?:\.\d+)?$/
+const WHOLE_DECIMAL_DIGITS_REGEXP = /^\d+$/
 
-const invalidOpenCodeTimeout = (value: string, issue: string) =>
-  new ConfigError({
+const decodeWholeDecimalEnv = Schema.decodeUnknownOption(
+  Schema.Trim.check(Schema.isPattern(WHOLE_DECIMAL_DIGITS_REGEXP)).pipe(Schema.decodeTo(Schema.NumberFromString)),
+)
+
+/** Parses a whole-string decimal integer from environment input, rejecting partial prefixes before schema branding. */
+export const parsePullRequestIdEnv = (value: string | undefined): number | undefined =>
+  Option.getOrUndefined(decodeWholeDecimalEnv(value))
+
+const invalidOpenCodeTimeout = (value: string, issue: string, cause?: unknown) => {
+  const base = {
     message: "Invalid OpenCode timeout.",
     issues: [`${issue} Received ${JSON.stringify(value)}.`, 'Use values like "300 seconds" or "5 minutes".'],
-  })
+  }
+
+  return cause !== undefined ? new ConfigError({ ...base, cause }) : new ConfigError(base)
+}
 
 /** Parse the shared finite, positive timeout policy, defaulting only when absent. */
 export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTimeout")(function* (
@@ -31,8 +45,8 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
   }
 
   const duration = yield* Schema.decodeUnknownEffect(Schema.DurationFromString)(trimmed).pipe(
-    Effect.mapError(() =>
-      invalidOpenCodeTimeout(value, "Timeout must use Effect duration syntax with an explicit unit."),
+    Effect.mapError((cause) =>
+      invalidOpenCodeTimeout(value, "Timeout must use Effect duration syntax with an explicit unit.", cause),
     ),
   )
 
@@ -47,19 +61,18 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
   return duration
 })
 
-/** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client. */
-export const validateCollectionUrl = (collectionUrl: string) =>
-  Effect.try({
-    try: () => {
-      const url = new URL(collectionUrl)
-
-      if (!/^https?:$/.test(url.protocol)) {
-        throw new Error("Collection URL must use http or https.")
-      }
-    },
-    catch: (error) =>
-      new ConfigError({
-        message: "Invalid Azure DevOps collection URL.",
-        issues: [String(error)],
-      }),
-  })
+/** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client, returning a normalized URL. */
+export const validateCollectionUrl = Effect.fn("ConfigParsing.validateCollectionUrl")(function* (
+  collectionUrl: string,
+) {
+  return yield* Schema.decodeUnknownEffect(CollectionUrlFromString)(collectionUrl).pipe(
+    Effect.mapError(
+      (error) =>
+        new ConfigError({
+          message: "Invalid Azure DevOps collection URL.",
+          issues: [String(error)],
+          cause: error,
+        }),
+    ),
+  )
+})

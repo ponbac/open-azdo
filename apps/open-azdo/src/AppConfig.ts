@@ -1,10 +1,12 @@
 import { Config, Effect, Layer, Option, Redacted, Schema, Context } from "effect"
 
+import { CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "@open-azdo/azdo/schemas"
+
 import { ConfigError } from "./errors"
-import { resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
+import { parsePullRequestIdEnv, resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
-const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
 export const ModelId = NonEmptyString.pipe(Schema.brand("ModelId"))
 
 export type ModelId = typeof ModelId.Type
@@ -12,14 +14,6 @@ export type ModelId = typeof ModelId.Type
 export const WorkspacePath = NonEmptyString.pipe(Schema.brand("WorkspacePath"))
 
 export type WorkspacePath = typeof WorkspacePath.Type
-
-export const CollectionUrl = NonEmptyString.pipe(Schema.brand("CollectionUrl"))
-
-export type CollectionUrl = typeof CollectionUrl.Type
-
-export const PullRequestId = PositiveInt.pipe(Schema.brand("PullRequestId"))
-
-export type PullRequestId = typeof PullRequestId.Type
 
 export const AgentName = NonEmptyString.pipe(Schema.brand("AgentName"))
 
@@ -56,9 +50,9 @@ const AppConfigSchema = Schema.Struct({
   opencodeVariant: Schema.optionalKey(NonEmptyString),
   opencodeTimeout: Schema.Duration,
   workspace: WorkspacePath,
-  organization: NonEmptyString,
-  project: NonEmptyString,
-  repositoryId: NonEmptyString,
+  organization: OrganizationName,
+  project: ProjectName,
+  repositoryId: RepositoryId,
   pullRequestId: PullRequestId,
   collectionUrl: CollectionUrl,
   agent: AgentName,
@@ -143,8 +137,10 @@ const resolveAppConfig = Effect.gen(function* () {
     Option.getOrUndefined(cliInput.opencodeTimeout) ?? env.openAzdoTimeout,
   )
 
-  const collectionUrl =
+  const rawCollectionUrl =
     Option.getOrUndefined(cliInput.collectionUrl) ?? env.openAzdoCollectionUrl ?? env.systemCollectionUri
+
+  const collectionUrl = rawCollectionUrl ? yield* validateCollectionUrl(rawCollectionUrl) : undefined
 
   const organization =
     Option.getOrUndefined(cliInput.organization) ??
@@ -162,7 +158,7 @@ const resolveAppConfig = Effect.gen(function* () {
     repositoryId: Option.getOrUndefined(cliInput.repositoryId) ?? env.openAzdoRepositoryId ?? env.buildRepositoryId,
     pullRequestId:
       Option.getOrUndefined(cliInput.pullRequestId) ??
-      Number.parseInt(env.openAzdoPullRequestId ?? env.systemPullRequestPullRequestId ?? "", 10),
+      parsePullRequestIdEnv(env.openAzdoPullRequestId ?? env.systemPullRequestPullRequestId),
     collectionUrl,
     agent: Option.getOrUndefined(cliInput.agent) ?? env.openAzdoAgent ?? "azdo-review",
     promptFile: Option.getOrUndefined(cliInput.promptFile) ?? env.openAzdoPromptFile,
@@ -177,19 +173,16 @@ const resolveAppConfig = Effect.gen(function* () {
     buildUri: env.buildBuildUri,
   })
 
-  const decoded = yield* Schema.decodeUnknownEffect(AppConfigSchema)(merged).pipe(
+  return yield* Schema.decodeUnknownEffect(AppConfigSchema)(merged).pipe(
     Effect.mapError(
       (error) =>
         new ConfigError({
           message: "Invalid CLI flags or environment configuration.",
           issues: [String(error)],
+          cause: error,
         }),
     ),
   )
-
-  yield* validateCollectionUrl(decoded.collectionUrl)
-
-  return decoded
 })
 
 /** Decode review settings from the contextual command input and active configuration provider. */

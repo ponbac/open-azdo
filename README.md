@@ -116,8 +116,8 @@ Reference repositories and Effect API material live under `.reference/`. Refresh
 ```
 
 The ignored Effect source clone lives at `.reference/effect` and is pinned to
-`Effect-TS/effect` tag `effect@4.1.0`, commit
-`9a91b1926a5fbfaffd302a7a41a94d4d53a1154e`, matching the workspace dependencies.
+`Effect-TS/effect` tag `effect@4.1.7`, commit
+`a941c311b27b97c58ab30cfa0eb8774f2da1baa8`, matching the workspace dependencies.
 To refresh only Effect without updating the other reference repositories, run:
 
 ```bash

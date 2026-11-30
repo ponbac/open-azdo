@@ -5,7 +5,7 @@ import {
   type LineRange,
   type PullRequestDiff,
 } from "@open-azdo/core/git"
-import type { ExistingThread } from "@open-azdo/azdo/schemas"
+import type { ExistingThread, ThreadId } from "@open-azdo/azdo/schemas"
 import type { PullRequestWorkItem, PullRequestWorkItemRef } from "@open-azdo/azdo/client"
 import {
   type ManagedThreads,
@@ -73,7 +73,7 @@ export type PromptThreadComment = {
 }
 
 export type PromptThread = {
-  readonly id: number
+  readonly id: ThreadId
   readonly status: ExistingThread["status"]
   readonly filePath?: string
   readonly line?: number
@@ -83,7 +83,7 @@ export type PromptThread = {
 }
 
 export type PromptManagedFinding = {
-  readonly id: number
+  readonly id: ThreadId
   readonly status: ExistingThread["status"]
   readonly resolution: "resolved" | "unresolved" | "unknown"
   readonly filePath?: string
@@ -95,7 +95,7 @@ export type PromptManagedFinding = {
 }
 
 export type PromptManagedFindingCandidate = {
-  readonly id: number
+  readonly id: ThreadId
   readonly filePath: string
   readonly line: number
   readonly endLine?: number

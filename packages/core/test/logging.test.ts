@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { Effect, Layer, Logger, Redacted } from "effect"
+import { Cause, Effect, Exit, Layer, Logger, Redacted } from "effect"
 import * as TestConsole from "effect/testing/TestConsole"
 
-import { JsonLoggerLayer, PrettyLoggerLayer, sanitizeForLog } from "@open-azdo/core/logging"
+import { GitExec, GitExecLive } from "@open-azdo/core/git"
+import { formatFailureCause, JsonLoggerLayer, PrettyLoggerLayer, sanitizeForLog } from "@open-azdo/core/logging"
+import { ProcessRunner } from "@open-azdo/core/process-runner"
 
 const collectConsoleLines = (jsonLogs: boolean, effect: Effect.Effect<unknown, never>) =>
   Effect.gen(function* () {
@@ -77,5 +79,43 @@ describe("logging", () => {
 
     expect(JSON.stringify(sanitized)).toBe('{"__proto__":{"value":"kept"},"constructor":"ok"}')
     expect(Object.getPrototypeOf(sanitized)).toBe(Object.prototype)
+  })
+
+  test("formats GitExecLive failures with short public messages and suppresses sibling interrupts", async () => {
+    const remoteSentinel = `remote-stderr-sentinel-${"x".repeat(2_340)}`
+
+    const gitLayer = GitExecLive.pipe(
+      Layer.provide(
+        Layer.succeed(ProcessRunner, {
+          execute: () =>
+            Effect.succeed({
+              exitCode: 128,
+              stdout: "",
+              stderr: `fatal: ${remoteSentinel}`,
+            }),
+        }),
+      ),
+    )
+
+    const exit = await Effect.gen(function* () {
+      const git = yield* GitExec
+
+      return yield* git.execute({
+        operation: "SandboxWorkspace.fetch",
+        cwd: "/tmp/repo",
+        args: ["fetch", "origin", "refs/heads/main"],
+      })
+    }).pipe(Effect.provide(gitLayer), Effect.runPromiseExit)
+
+    expect(Exit.isFailure(exit)).toBe(true)
+
+    if (Exit.isFailure(exit)) {
+      const combinedCause = Cause.fromReasons([...exit.cause.reasons, Cause.makeInterruptReason(1)])
+      const formatted = formatFailureCause(combinedCause)
+
+      expect(formatted).toBe("GitCommandError: SandboxWorkspace.fetch failed (exit code 128).")
+      expect(formatted).not.toContain("remote-stderr-sentinel")
+      expect(formatted).not.toContain("All fibers interrupted")
+    }
   })
 })

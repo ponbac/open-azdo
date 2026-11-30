@@ -1,10 +1,10 @@
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 
-import { Cause, Effect, Exit, Schema } from "effect"
+import { Effect, Exit, Schema } from "effect"
 
 import { BaseRuntimeLayer, JsonBaseRuntimeLayer } from "@open-azdo/core/base-runtime"
-import { logError } from "@open-azdo/core/logging"
+import { formatFailureCause, logError } from "@open-azdo/core/logging"
 import { withoutAzureDevOpsCredentials } from "@open-azdo/core/opencode"
 import { runReviewWorkflow } from "@open-azdo/workflows/review"
 
@@ -42,7 +42,7 @@ const runReviewCommand = (input: ReviewCliInput) =>
     const exit = yield* Effect.exit(executeReviewWithInput(input))
 
     if (!Exit.isSuccess(exit)) {
-      const failureReason = Cause.pretty(exit.cause)
+      const failureReason = formatFailureCause(exit.cause)
       yield* withCliLogger(
         logError("open-azdo failed during startup.", {
           cause: failureReason,
@@ -69,7 +69,7 @@ const runSandboxCaptureCommand = (input: SandboxCaptureCliInput) =>
     const exit = yield* Effect.exit(executeSandboxCaptureWithInput(input))
 
     if (!Exit.isSuccess(exit)) {
-      const failureReason = Cause.pretty(exit.cause)
+      const failureReason = formatFailureCause(exit.cause)
       yield* withCliLogger(
         logError("open-azdo failed during sandbox capture.", {
           cause: failureReason,

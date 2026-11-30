@@ -29,8 +29,8 @@
     "prepublishOnly": "bun install --cwd ../.. --frozen-lockfile && bun run --cwd ../.. check && bun run build"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.1.0",
-    "effect": "4.1.0"
+    "@effect/platform-bun": "4.1.7",
+    "effect": "4.1.7"
   },
   "devDependencies": {
     "@open-azdo/azdo": "workspace:*",

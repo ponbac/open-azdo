@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 
-import { SandboxCaptureSchema, projectPreviewThreads } from "../src/capture"
+import { SandboxCaptureSchema, decodeSandboxCapture, projectPreviewThreads } from "../src/capture"
 
 const baseCapture = {
   schemaVersion: 2 as const,
@@ -205,12 +205,41 @@ describe("sandbox capture", () => {
 
     const actions = [...baseCapture.review.actions, { type: "close-thread" as const, existingThreadId: 99 }]
 
-    const projected = projectPreviewThreads(baselineThreads, actions)
+    const projected = projectPreviewThreads(baselineThreads, actions, "2026-03-22T10:30:00.000Z")
 
     expect(projected.find((thread) => thread.id === 1)?.comments.at(-1)?.content).toBe("Updated finding body")
     expect(projected.find((thread) => thread.id === 9)?.status).toBe(2)
     expect(projected.find((thread) => thread.id === 99)).toBeUndefined()
     expect(projected).toHaveLength(baselineThreads.length)
     expect(baselineThreads).toEqual(originalThreads)
+  })
+
+  test("round-trips projected preview threads with synthetic negative IDs through decodeSandboxCapture", () => {
+    const projected = projectPreviewThreads(
+      baseCapture.baselineThreads,
+      [
+        {
+          type: "upsert-summary",
+          content: "New summary thread",
+          resolved: false,
+        },
+      ],
+      "2026-03-22T10:30:00.000Z",
+    )
+
+    const syntheticThread = projected.find((thread) => thread.id < 0)
+    expect(syntheticThread?.id).toBe(-1)
+    expect(syntheticThread?.comments[0]?.id).toBe(-1)
+    expect(syntheticThread?.comments[0]?.publishedDate).toBe("2026-03-22T10:30:00.000Z")
+
+    const decoded = decodeSandboxCapture({
+      ...baseCapture,
+      review: {
+        ...baseCapture.review,
+        previewThreads: projected,
+      },
+    })
+
+    expect(decoded.review.previewThreads.find((thread) => thread.id === -1)?.comments[0]?.id).toBe(-1)
   })
 })

@@ -47,6 +47,7 @@ esac
       new MissingGitHistoryError({
         message: "Failed to prepare sandbox git authentication helper.",
         remediation: String(error),
+        cause: error,
       }),
   })
 
@@ -76,7 +77,7 @@ const fetchSourceRevision = ({
   readonly env: NodeJS.ProcessEnv
 }) =>
   runGit(directory, ["fetch", "--no-tags", "origin", sourceRefName], env).pipe(
-    Effect.catchTag("GitCommandError", (error) =>
+    Effect.catchTag("@open-azdo/core/GitCommandError", (error) =>
       sourceCommitId !== undefined && error.detail.includes("couldn't find remote ref")
         ? runGit(directory, ["fetch", "--no-tags", "origin", sourceCommitId], env)
         : Effect.fail(error),
@@ -124,12 +125,13 @@ const createTemporaryWorkspace = ({
           new MissingGitHistoryError({
             message: "Failed to create temporary sandbox checkout.",
             remediation: String(error),
+            cause: error,
           }),
       }),
       (path) =>
         Effect.tryPromise({
           try: () => rm(path, { recursive: true, force: true }),
-          catch: (error) => new Error(String(error)),
+          catch: () => undefined,
         }).pipe(Effect.ignore),
     )
 
@@ -180,11 +182,12 @@ export const prepareSandboxWorkspace = Effect.fn("SandboxWorkspace.prepare")(fun
       targetBranch,
       sourceCommitId: metadata.sourceCommitId,
     }).pipe(
-      Effect.catchTag("MissingGitHistoryError", (error) =>
+      Effect.catchTag("@open-azdo/core/MissingGitHistoryError", (error) =>
         Effect.fail(
           new MissingGitHistoryError({
             message: error.message,
             remediation: `${error.remediation} Unset OPEN_AZDO_LIVE_WORKSPACE to allow a temporary checkout instead.`,
+            cause: error,
           }),
         ),
       ),
