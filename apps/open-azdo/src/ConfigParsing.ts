@@ -53,10 +53,8 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
 })
 
 /** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client, branding the URL as configured. */
-export const validateCollectionUrl = Effect.fn("ConfigParsing.validateCollectionUrl")(function* (
-  collectionUrl: string,
-) {
-  return yield* Schema.decodeUnknownEffect(CollectionUrl)(collectionUrl).pipe(
+export const validateCollectionUrl = (collectionUrl: string) =>
+  Schema.decodeUnknownEffect(CollectionUrl)(collectionUrl).pipe(
     Effect.mapError(
       (error) =>
         new ConfigError({
@@ -66,4 +64,3 @@ export const validateCollectionUrl = Effect.fn("ConfigParsing.validateCollection
         }),
     ),
   )
-})

@@ -47,7 +47,7 @@ export function sanitizeForLog(value: LogValue): Schema.Json | undefined {
     return REDACTED
   }
 
-  if (value instanceof Error) {
+  if (Predicate.isError(value)) {
     return {
       name: sanitizeString(value.name),
       message: sanitizeString(value.message),

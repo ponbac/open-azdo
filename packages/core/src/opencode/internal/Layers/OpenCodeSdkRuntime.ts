@@ -18,7 +18,20 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner, type ChildProcessHandle } from "effect/process/ChildProcessSpawner"
 import * as FileSystem from "effect/FileSystem"
 
-import { Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Ref, Schema, Stream, type Types } from "effect"
+import {
+  Predicate,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Stream,
+  type Types,
+} from "effect"
 
 import { OpenCodeInvocationError, OpenCodeOutputError } from "../../../errors"
 import { formatUnknownDetail } from "../../../format-unknown"
@@ -150,7 +163,7 @@ export const initialOpenCodeProgressState: OpenCodeProgressState = {
 }
 
 const isAbortError = (cause: unknown) =>
-  cause instanceof Error &&
+  Predicate.isError(cause) &&
   (cause.name === "AbortError" ||
     cause.message.includes("abort") ||
     cause.message.includes("aborted") ||

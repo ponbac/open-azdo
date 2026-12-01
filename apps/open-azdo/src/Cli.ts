@@ -52,6 +52,7 @@ const runReviewCommand = (input: ReviewCliInput) =>
 
       return yield* new OperationalError({
         message: "open-azdo failed during startup.",
+        cause: exit.cause,
       })
     }
 
@@ -79,6 +80,7 @@ const runSandboxCaptureCommand = (input: SandboxCaptureCliInput) =>
 
       return yield* new OperationalError({
         message: "open-azdo failed during sandbox capture.",
+        cause: exit.cause,
       })
     }
 
