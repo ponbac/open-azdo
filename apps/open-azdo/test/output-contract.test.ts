@@ -106,7 +106,7 @@ describe("output contract", () => {
       expect.objectContaining({
         message: "open-azdo failed during startup.",
         annotations: {
-          cause: "ConfigError: Invalid Azure DevOps collection URL.",
+          cause: expect.stringMatching(/^ConfigError: Invalid Azure DevOps collection URL\.\n {4}at /),
         },
       }),
     )

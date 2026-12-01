@@ -128,11 +128,7 @@ const createTemporaryWorkspace = ({
             cause: error,
           }),
       }),
-      (path) =>
-        Effect.tryPromise({
-          try: () => rm(path, { recursive: true, force: true }),
-          catch: () => undefined,
-        }).pipe(Effect.ignore),
+      (path) => Effect.tryPromise(() => rm(path, { recursive: true, force: true })).pipe(Effect.ignore),
     )
 
     const askPass = yield* writeAskPassScript(directory)

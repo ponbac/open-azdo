@@ -6,7 +6,7 @@ import { Config, Effect, Layer, Option, Redacted, Schema, Context } from "effect
 import { CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "@open-azdo/azdo/schemas"
 
 import { ConfigError } from "./errors"
-import { parsePullRequestIdEnv, resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
+import { resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
 import { inferOrganizationFromCollectionUrl } from "./AppConfig"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
@@ -121,8 +121,8 @@ const requireString = (value: string | undefined, name: string) => {
   )
 }
 
-const requireInt = (parsed: number | undefined, name: string) => {
-  if (parsed !== undefined && Number.isInteger(parsed) && parsed > 0) {
+const requireInt = (parsed: number, name: string) => {
+  if (Number.isInteger(parsed) && parsed > 0) {
     return Effect.succeed(parsed)
   }
 
@@ -150,7 +150,7 @@ const resolveSandboxCaptureConfig = Effect.gen(function* () {
 
   const pullRequestId = Option.getOrElse(
     Option.filter(input.pullRequestId, (value) => Number.isInteger(value) && value > 0),
-    () => parsePullRequestIdEnv(env.pullRequestId),
+    () => Number.parseInt(env.pullRequestId ?? "", 10),
   )
 
   const resolvedPullRequestId = yield* requireInt(pullRequestId, "OPEN_AZDO_LIVE_PULL_REQUEST_ID")
@@ -162,10 +162,7 @@ const resolveSandboxCaptureConfig = Effect.gen(function* () {
   const opencodeTimeout = yield* resolveOpenCodeTimeout(optionalNonBlankString(input.opencodeTimeout) ?? env.timeout)
   const resolvedProject = yield* requireString(project, "OPEN_AZDO_LIVE_PROJECT")
   const resolvedRepositoryId = yield* requireString(repositoryId, "OPEN_AZDO_LIVE_REPOSITORY_ID")
-
-  const resolvedCollectionUrl = yield* validateCollectionUrl(
-    yield* requireString(collectionUrl, "OPEN_AZDO_LIVE_COLLECTION_URL"),
-  )
+  const resolvedCollectionUrl = yield* requireString(collectionUrl, "OPEN_AZDO_LIVE_COLLECTION_URL")
 
   const rawConfig = Object.fromEntries(
     Object.entries({
@@ -178,7 +175,6 @@ const resolveSandboxCaptureConfig = Effect.gen(function* () {
       project: resolvedProject,
       repositoryId: resolvedRepositoryId,
       pullRequestId: resolvedPullRequestId,
-      collectionUrl: resolvedCollectionUrl,
       output:
         optionalNonBlankString(input.output) ??
         env.output ??
@@ -191,6 +187,8 @@ const resolveSandboxCaptureConfig = Effect.gen(function* () {
       accessToken: Redacted.make(
         yield* requireString(env.accessToken ?? env.systemAccessToken, "OPEN_AZDO_LIVE_ACCESS_TOKEN"),
       ),
+      // Validated last so missing settings are still reported before a malformed URL.
+      collectionUrl: yield* validateCollectionUrl(resolvedCollectionUrl),
     }).filter(([, value]) => value !== undefined),
   )
 

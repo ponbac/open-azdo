@@ -1,9 +1,9 @@
 import { Config, Effect, Layer, Option, Redacted, Schema, Context } from "effect"
 
-import { CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "@open-azdo/azdo/schemas"
+import { type CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "@open-azdo/azdo/schemas"
 
 import { ConfigError } from "./errors"
-import { parsePullRequestIdEnv, resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
+import { resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
 
@@ -54,7 +54,7 @@ const AppConfigSchema = Schema.Struct({
   project: ProjectName,
   repositoryId: RepositoryId,
   pullRequestId: PullRequestId,
-  collectionUrl: CollectionUrl,
+  collectionUrl: NonEmptyString,
   agent: AgentName,
   promptFile: Schema.optionalKey(NonEmptyString),
   dryRun: Schema.Boolean,
@@ -69,7 +69,9 @@ const AppConfigSchema = Schema.Struct({
 })
 
 /** Validated review settings consumed by the workflow. */
-export interface ReviewSettings extends Schema.Schema.Type<typeof AppConfigSchema> {}
+export interface ReviewSettings extends Omit<typeof AppConfigSchema.Type, "collectionUrl"> {
+  readonly collectionUrl: CollectionUrl
+}
 
 export class AppConfig extends Context.Service<AppConfig, ReviewSettings>()("open-azdo/config/AppConfig") {}
 
@@ -137,10 +139,8 @@ const resolveAppConfig = Effect.gen(function* () {
     Option.getOrUndefined(cliInput.opencodeTimeout) ?? env.openAzdoTimeout,
   )
 
-  const rawCollectionUrl =
+  const collectionUrl =
     Option.getOrUndefined(cliInput.collectionUrl) ?? env.openAzdoCollectionUrl ?? env.systemCollectionUri
-
-  const collectionUrl = rawCollectionUrl ? yield* validateCollectionUrl(rawCollectionUrl) : undefined
 
   const organization =
     Option.getOrUndefined(cliInput.organization) ??
@@ -158,7 +158,7 @@ const resolveAppConfig = Effect.gen(function* () {
     repositoryId: Option.getOrUndefined(cliInput.repositoryId) ?? env.openAzdoRepositoryId ?? env.buildRepositoryId,
     pullRequestId:
       Option.getOrUndefined(cliInput.pullRequestId) ??
-      parsePullRequestIdEnv(env.openAzdoPullRequestId ?? env.systemPullRequestPullRequestId),
+      Number.parseInt(env.openAzdoPullRequestId ?? env.systemPullRequestPullRequestId ?? "", 10),
     collectionUrl,
     agent: Option.getOrUndefined(cliInput.agent) ?? env.openAzdoAgent ?? "azdo-review",
     promptFile: Option.getOrUndefined(cliInput.promptFile) ?? env.openAzdoPromptFile,
@@ -173,7 +173,7 @@ const resolveAppConfig = Effect.gen(function* () {
     buildUri: env.buildBuildUri,
   })
 
-  return yield* Schema.decodeUnknownEffect(AppConfigSchema)(merged).pipe(
+  const decoded = yield* Schema.decodeUnknownEffect(AppConfigSchema)(merged).pipe(
     Effect.mapError(
       (error) =>
         new ConfigError({
@@ -183,6 +183,9 @@ const resolveAppConfig = Effect.gen(function* () {
         }),
     ),
   )
+
+  // Validated after the merged settings so a missing setting is still reported before a malformed URL.
+  return { ...decoded, collectionUrl: yield* validateCollectionUrl(decoded.collectionUrl) }
 })
 
 /** Decode review settings from the contextual command input and active configuration provider. */

@@ -15,7 +15,6 @@ export { AzureDevOpsClientLive } from "./Layers/AzureDevOpsClient"
 
 export {
   CollectionUrl,
-  CollectionUrlFromString,
   CommentId,
   IdentityId,
   OrganizationName,

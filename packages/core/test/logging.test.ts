@@ -113,7 +113,7 @@ describe("logging", () => {
       const combinedCause = Cause.fromReasons([...exit.cause.reasons, Cause.makeInterruptReason(1)])
       const formatted = formatFailureCause(combinedCause)
 
-      expect(formatted).toBe("GitCommandError: SandboxWorkspace.fetch failed (exit code 128).")
+      expect(formatted).toMatch(/^GitCommandError: SandboxWorkspace\.fetch failed \(exit code 128\)\.\n {4}at /)
       expect(formatted).not.toContain("remote-stderr-sentinel")
       expect(formatted).not.toContain("All fibers interrupted")
     }

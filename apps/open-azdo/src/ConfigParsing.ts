@@ -1,21 +1,12 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import * as Duration from "effect/Duration"
 
-import { CollectionUrlFromString } from "@open-azdo/azdo/schemas"
+import { CollectionUrl } from "@open-azdo/azdo/schemas"
 
 import { ConfigError } from "./errors"
 
 const DEFAULT_OPENCODE_TIMEOUT = Duration.minutes(10)
 const BARE_DURATION_REGEXP = /^-?\d+(?:\.\d+)?$/
-const WHOLE_DECIMAL_DIGITS_REGEXP = /^\d+$/
-
-const decodeWholeDecimalEnv = Schema.decodeUnknownOption(
-  Schema.Trim.check(Schema.isPattern(WHOLE_DECIMAL_DIGITS_REGEXP)).pipe(Schema.decodeTo(Schema.NumberFromString)),
-)
-
-/** Parses a whole-string decimal integer from environment input, rejecting partial prefixes before schema branding. */
-export const parsePullRequestIdEnv = (value: string | undefined): number | undefined =>
-  Option.getOrUndefined(decodeWholeDecimalEnv(value))
 
 const invalidOpenCodeTimeout = (value: string, issue: string, cause?: unknown) => {
   const base = {
@@ -61,11 +52,11 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
   return duration
 })
 
-/** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client, returning a normalized URL. */
+/** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client, branding the URL as configured. */
 export const validateCollectionUrl = Effect.fn("ConfigParsing.validateCollectionUrl")(function* (
   collectionUrl: string,
 ) {
-  return yield* Schema.decodeUnknownEffect(CollectionUrlFromString)(collectionUrl).pipe(
+  return yield* Schema.decodeUnknownEffect(CollectionUrl)(collectionUrl).pipe(
     Effect.mapError(
       (error) =>
         new ConfigError({

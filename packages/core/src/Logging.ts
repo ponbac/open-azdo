@@ -94,43 +94,18 @@ export const truncateForLog = (value: string, maxLength = DEFAULT_PREVIEW_LENGTH
 }
 
 /**
- * Formats an Effect failure cause for CLI and workflow stderr logs.
- * Projects namespaced `@open-azdo/*` tagged errors back to their short public
- * name and message so retained `Schema.Defect` causes stay available internally
- * without leaking nested upstream error details into pipeline output.
+ * Renders a cause for CLI and workflow failure logs. Works like `Cause.pretty`, except that errors with an
+ * `@open-azdo/<area>/<Name>` tag keep their short public name and omit the retained `cause`, which may hold
+ * remote output that pipeline logs have never shown. Stack frames are kept.
  */
-export const formatFailureCause = <E>(cause: Cause.Cause<E>): string => {
-  // Match Effect's Cause.pretty behavior: preserve whole-cause formatting for interrupt-only causes,
-  // and suppress sibling Interrupt reasons when a real failure or defect is present.
-  if (!Cause.hasFails(cause) && !Cause.hasDies(cause)) {
-    return Cause.pretty(cause)
-  }
-
-  const activeReasons = cause.reasons.filter((reason) => !Cause.isInterruptReason(reason))
-
-  return activeReasons
-    .map((reason) => {
-      if (
-        Cause.isFailReason(reason) &&
-        Predicate.isObject(reason.error) &&
-        Predicate.hasProperty(reason.error, "_tag") &&
-        Predicate.isString(reason.error._tag) &&
-        reason.error._tag.startsWith(OPEN_AZDO_ERROR_PREFIX)
-      ) {
-        const shortTag = reason.error._tag.slice(reason.error._tag.lastIndexOf("/") + 1)
-
-        const message =
-          Predicate.hasProperty(reason.error, "message") && Predicate.isString(reason.error.message)
-            ? reason.error.message
-            : ""
-
-        return message.length > 0 ? `${shortTag}: ${message}` : shortTag
-      }
-
-      return Cause.pretty(Cause.fromReasons([reason]))
-    })
+export const formatFailureCause = <E>(cause: Cause.Cause<E>): string =>
+  Cause.prettyErrors(cause)
+    .map((error) =>
+      error.name.startsWith(OPEN_AZDO_ERROR_PREFIX) && error.stack !== undefined
+        ? error.stack.replace(error.name, error.name.slice(error.name.lastIndexOf("/") + 1))
+        : Cause.pretty(Cause.die(error)),
+    )
     .join("\n")
-}
 
 /** Emits colorized human-readable operational logs on stderr, leaving stdout for command results. */
 export const PrettyLoggerLayer = Logger.layer([Logger.consolePretty({ colors: true, mode: "tty" })]).pipe(

@@ -1,21 +1,9 @@
-import { Effect, Match, Option, Schema, SchemaGetter } from "effect"
+import { Effect, Match, Option, Schema } from "effect"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
-const isHttpCollectionUrl = (value: string): boolean => {
-  if (value.includes("?") || value.includes("#")) {
-    return false
-  }
-
-  try {
-    const url = new URL(value)
-
-    return (url.protocol === "http:" || url.protocol === "https:") && url.search === "" && url.hash === ""
-  } catch {
-    return false
-  }
-}
+const isHttpUrl = (value: string) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)
 
 /** Non-empty Azure DevOps organization name. */
 export const OrganizationName = NonEmptyString.pipe(Schema.brand("OrganizationName"))
@@ -27,28 +15,12 @@ export const ProjectName = NonEmptyString.pipe(Schema.brand("ProjectName"))
 
 export type ProjectName = typeof ProjectName.Type
 
-/** Validated HTTP(S) Azure DevOps collection base URL without surrounding whitespace, trailing slashes, queries, or fragments. */
+/** Azure DevOps collection base URL with a protocol the HTTP client supports, kept exactly as configured. */
 export const CollectionUrl = NonEmptyString.check(
-  Schema.isTrimmed(),
-  Schema.makeFilter(isHttpCollectionUrl, {
-    identifier: "HttpCollectionUrl",
-    expected: "an http or https URL without query parameters or fragments",
-  }),
-  Schema.makeFilter((value) => !value.endsWith("/"), {
-    identifier: "NormalizedCollectionUrl",
-    expected: "a collection URL without trailing slashes",
-  }),
+  Schema.makeFilter(isHttpUrl, { identifier: "HttpUrl", expected: "an http or https URL" }),
 ).pipe(Schema.brand("CollectionUrl"))
 
 export type CollectionUrl = typeof CollectionUrl.Type
-
-/** Trims surrounding whitespace, strips trailing slashes, and validates an HTTP(S) Azure DevOps collection URL. */
-export const CollectionUrlFromString = Schema.String.pipe(
-  Schema.decodeTo(CollectionUrl, {
-    decode: SchemaGetter.transform((value) => value.trim().replace(/\/+$/, "")),
-    encode: SchemaGetter.passthrough(),
-  }),
-)
 
 /** Non-empty Azure DevOps Git repository identifier. */
 export const RepositoryId = NonEmptyString.pipe(Schema.brand("RepositoryId"))

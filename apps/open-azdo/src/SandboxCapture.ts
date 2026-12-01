@@ -198,7 +198,7 @@ export const executeSandboxCapture = Effect.scoped(
       },
       catch: (error) =>
         new OperationalError({
-          message: `Failed to write sandbox capture to ${config.output}.`,
+          message: `Failed to write sandbox capture to ${config.output}: ${String(error)}`,
           cause: error,
         }),
     })
