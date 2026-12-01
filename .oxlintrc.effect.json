@@ -78,8 +78,6 @@
     "effecttsgo/schema-number": "off",
     // The same unstable APIs show up in exported layer types.
     "effecttsgo/api-stability-leak": "off",
-    // Every Schema class here is a TaggedError, and its unique literal `_tag` already stops structural mix-ups.
-    "effecttsgo/schema-class-missing-brand": "off",
     // Parsing and formatting a given date is pure; `global-date-in-effect` covers clock reads.
     "effecttsgo/global-date": "off",
     // Pure decoders outside Effect may be synchronous; `schema-sync-in-effect` covers Effect code.
