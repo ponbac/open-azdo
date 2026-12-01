@@ -56,10 +56,11 @@
 
 - Typechecking uses stable TypeScript 7 via `typescript` and `tsc`.
 - `typecheck:tsc` remains an alias for callers of the previous fallback lane.
-- Root `lint` is TS7-backed Oxlint type-aware linting.
+- Root `lint` is TS7-backed Oxlint type-aware linting with the Effect rules (`.oxlintrc.effect.json`, which extends `.oxlintrc.json`). Warnings fail it. `lint:syntax` runs `.oxlintrc.json` alone.
+- Every Effect lint rule is listed as `error` or `off`, and no rule is `warn`. Put the reason for an `off`, or for an inline disable, next to it.
 - Root `check` relies on TS7-backed linting rather than a separate `tsc` gate.
-- `@effect/tsgo` replaces the legacy Effect language-service plugin and native preview compiler. `bun install` patches the workspace TypeScript compiler for Effect support; VS Code uses `node_modules/typescript/bin`, and Zed uses the Effect TSGo extension.
-- Effect warnings remain advisory in CLI typechecks, as they were in the editor-only integration; TypeScript and Effect errors fail typechecks. Oxlint remains unpatched.
+- `@effect/tsgo` replaces the legacy Effect language-service plugin and native preview compiler. `bun install` patches the workspace TypeScript compiler and Oxlint for Effect support, so keep `@effect/tsgo`, `oxlint` and `oxlint-tsgolint` on versions the `@effect/tsgo` README lists together; VS Code uses `node_modules/typescript/bin`, and Zed uses the Effect TSGo extension.
+- Effect diagnostics are enforced: Oxlint fails on every enabled Effect rule, and Effect warnings fail `tsc`. `tsconfig.base.json` turns off the same default-on diagnostics the lint policy turns off, and holds the Effect rule options both read.
 - Generated `**/*.js` and `**/*.d.ts` files are intentionally excluded from linting.
 - `ts5to6` and related migration helpers were researched but are not needed for the current `tsconfig` shape.
 

@@ -26,7 +26,7 @@ import {
   createFixtureRepo,
   createSyntheticMergeRepo,
   createTargetMergeFollowUpRepo,
-  makeRealGitExecLayer,
+  RealGitExecLayer,
   runGit,
   withSilentLogs,
 } from "./helpers"
@@ -66,7 +66,7 @@ describe("git", () => {
       const diff = yield* resolvePullRequestDiff({
         workspace: repoDir,
         targetBranch: "refs/heads/main",
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.baseRef).toBe(mainSha)
       expect(diff.changedFiles).toContain("src/example.ts")
@@ -80,7 +80,7 @@ describe("git", () => {
       const diff = yield* resolvePullRequestDiff({
         workspace: repoDir,
         targetBranch: "refs/heads/main",
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.baseRef).toBe(targetSha)
       expect(diff.changedFiles).toEqual(["src/example.ts"])
@@ -94,7 +94,7 @@ describe("git", () => {
       const reviewedSourceCommit = yield* resolveReviewedSourceCommit({
         workspace: repoDir,
         sourceCommitId: undefined,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(reviewedSourceCommit).toBe(featureSha)
     }),
@@ -107,7 +107,7 @@ describe("git", () => {
       const reviewedSourceCommit = yield* resolveReviewedSourceCommit({
         workspace: repoDir,
         sourceCommitId: undefined,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(reviewedSourceCommit).toBe(featureSha)
     }),
@@ -120,7 +120,7 @@ describe("git", () => {
       const reviewedSourceCommit = yield* resolveReviewedSourceCommit({
         workspace: repoDir,
         sourceCommitId: mainSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(reviewedSourceCommit).toBe(mainSha)
     }),
@@ -133,7 +133,7 @@ describe("git", () => {
       const reviewedSourceCommit = yield* resolveReviewedSourceCommit({
         workspace: repoDir,
         sourceCommitId: "1111111111111111111111111111111111111111",
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(reviewedSourceCommit).toBe(featureSha)
     }),
@@ -147,7 +147,7 @@ describe("git", () => {
         workspace: repoDir,
         baseRef: mainSha,
         headRef: featureSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.baseRef).toBe(mainSha)
       expect(diff.headRef).toBe(featureSha)
@@ -155,7 +155,7 @@ describe("git", () => {
       expect(diff.deletedLinesByFile).toEqual(new Map([["src/example.ts", new Set([1])]]))
 
       const empty = yield* resolveDiffRange({ workspace: repoDir, baseRef: featureSha, headRef: featureSha }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -199,7 +199,7 @@ describe("git", () => {
             }),
           ),
         )
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(Buffer.byteLength(diff.diffText)).toBeGreaterThan(1_000_000)
       expect(diff.changedLinesByFile.get("src/large.txt")?.size).toBe(lines)
@@ -248,7 +248,7 @@ describe("git", () => {
       })
 
       const diff = yield* resolveDiffRange({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -304,7 +304,7 @@ describe("git", () => {
       })
 
       const diff = yield* resolveDiffRange({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -348,7 +348,7 @@ describe("git", () => {
       })
 
       const diff = yield* resolveDiffRange({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -397,7 +397,7 @@ describe("git", () => {
       })
 
       const diff = yield* resolveDiffRange({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -449,7 +449,7 @@ describe("git", () => {
       })
 
       const diff = yield* resolveDiffRange({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -481,7 +481,7 @@ describe("git", () => {
       })
 
       const diff = yield* resolveDiffRange({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
-        Effect.provide(makeRealGitExecLayer()),
+        Effect.provide(RealGitExecLayer),
         withSilentLogs,
       )
 
@@ -503,7 +503,7 @@ describe("git", () => {
         workspace: repoDir,
         baseRef: reviewedSha,
         headRef: headSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.changedFiles).toEqual(["src/example.ts"])
       expect(diff.changedLinesByFile.get("src/example.ts") ?? new Set()).toEqual(new Set<number>())
@@ -520,7 +520,7 @@ describe("git", () => {
         workspace: repoDir,
         baseRef: reviewedSha,
         headRef: headSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.changedFiles).toEqual([])
       expect(diff.deletedFiles).toEqual(["src/obsolete.ts"])
@@ -537,13 +537,13 @@ describe("git", () => {
         workspace: repoDir,
         ancestorRef: mainSha,
         headRef: featureSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       const featureIsAncestor = yield* isAncestor({
         workspace: repoDir,
         ancestorRef: featureSha,
         headRef: mainSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(mainIsAncestor).toBe(true)
       expect(featureIsAncestor).toBe(false)
@@ -559,7 +559,7 @@ describe("git", () => {
         baseRef: reviewedSha,
         headRef: headSha,
         currentTargetRef: targetSha,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(containsTargetMerge).toBe(true)
     }),
@@ -572,7 +572,7 @@ describe("git", () => {
       const failure = yield* resolvePullRequestDiff({
         workspace: repoDir,
         targetBranch: undefined,
-      }).pipe(Effect.provide(makeRealGitExecLayer()), withSilentLogs, Effect.flip)
+      }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs, Effect.flip)
 
       expect(failure._tag).toBe("@open-azdo/core/MissingGitHistoryError")
       expect(failure).toMatchObject({

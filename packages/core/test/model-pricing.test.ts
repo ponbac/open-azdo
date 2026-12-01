@@ -32,7 +32,7 @@ describe("model pricing", () => {
 
   test("normalizes the provider-keyed models.dev payload into the compact snapshot", () => {
     const snapshot = normalizeModelsDevPricingSnapshot(
-      Schema.decodeUnknownSync(ModelsDevApiResponse)({
+      Schema.decodeSync(ModelsDevApiResponse)({
         openai: {
           models: {
             "gpt-5.4-mini": {

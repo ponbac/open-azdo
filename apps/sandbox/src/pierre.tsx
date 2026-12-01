@@ -1,7 +1,8 @@
 import { getSharedHighlighter, type DiffsHighlighter } from "@pierre/diffs"
 import { PatchDiff, type PatchDiffProps, WorkerPoolContextProvider } from "@pierre/diffs/react"
-// oxlint-disable-next-line import/default
+// oxlint-disable-next-line import/default -- Vite synthesizes the default export of `?worker` modules.
 import DiffsWorker from "@pierre/diffs/worker/worker.js?worker"
+import { Predicate } from "effect"
 import { Children, isValidElement, useEffect, useMemo, useState, type ReactNode } from "react"
 import type { Components } from "react-markdown"
 
@@ -29,7 +30,11 @@ const SANDBOX_PATCH_OPTIONS = {
 function nodeToPlainText(node: ReactNode): string {
   return Children.toArray(node)
     .map((child) =>
-      isValidElement<{ children?: ReactNode }>(child) ? nodeToPlainText(child.props.children) : String(child),
+      isValidElement<{ children?: ReactNode }>(child)
+        ? nodeToPlainText(child.props.children)
+        : Predicate.isString(child) || Predicate.isNumber(child) || Predicate.isBigInt(child)
+          ? String(child)
+          : "",
     )
     .join("")
 }

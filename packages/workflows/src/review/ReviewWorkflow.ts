@@ -305,7 +305,7 @@ const decodeModelOutput = Effect.fn("ReviewWorkflow.decodeModelOutput")(function
   const repairedPayload =
     repairedText === undefined
       ? undefined
-      : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json))(repairedText).pipe(
+      : yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(repairedText).pipe(
           Effect.orElseSucceed(() => undefined),
         )
 

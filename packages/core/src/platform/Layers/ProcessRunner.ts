@@ -1,8 +1,9 @@
 import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 
-import { Effect, Layer, Option, Schema, Stream } from "effect"
+import { Effect, Layer, Schema, Stream } from "effect"
 import * as Duration from "effect/Duration"
+import type { PlatformError } from "effect/PlatformError"
 
 import { CommandExecutionError } from "../../errors"
 import { formatUnknownDetail } from "../../format-unknown"
@@ -79,7 +80,7 @@ const toCommandExecutionError = (
 /** Collects one process pipe up to its byte budget, reporting overflows through the typed failure channel. */
 const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
   input: ExecuteCommandInput,
-  stream: Stream.Stream<Uint8Array, unknown>,
+  stream: Stream.Stream<Uint8Array, PlatformError>,
   streamName: "stdout" | "stderr",
   maxOutputBytes: number,
 ) {
@@ -171,17 +172,18 @@ const makeProcessRunner = Effect.gen(function* () {
           collectOutput(input, handle.stdout, "stdout", maxOutputBytes),
           collectOutput(input, handle.stderr, "stderr", maxOutputBytes),
           handle.exitCode.pipe(
-            Effect.map((value) => Number(value)),
-            Effect.mapError((error) =>
-              toCommandExecutionError(
-                input,
-                `${input.operation} failed to read exit code.`,
-                `Failed to read exit code for ${commandLabel(input)}.`,
-                "",
-                -1,
-                error,
-              ),
-            ),
+            Effect.mapBoth({
+              onFailure: (error) =>
+                toCommandExecutionError(
+                  input,
+                  `${input.operation} failed to read exit code.`,
+                  `Failed to read exit code for ${commandLabel(input)}.`,
+                  "",
+                  -1,
+                  error,
+                ),
+              onSuccess: (value) => Number(value),
+            }),
           ),
         ],
         { concurrency: "unbounded" },
@@ -208,17 +210,13 @@ const makeProcessRunner = Effect.gen(function* () {
       Effect.scoped,
       Effect.timeoutOption(timeout),
       Effect.flatMap((maybeResult) =>
-        Option.match(maybeResult, {
-          onNone: () =>
-            Effect.fail(
-              toCommandExecutionError(
-                input,
-                `${input.operation} timed out after ${Duration.format(timeout)}.`,
-                `${commandLabel(input)} timed out after ${Duration.format(timeout)}.`,
-              ),
-            ),
-          onSome: Effect.succeed,
-        }),
+        Effect.fromOption(maybeResult, () =>
+          toCommandExecutionError(
+            input,
+            `${input.operation} timed out after ${Duration.format(timeout)}.`,
+            `${commandLabel(input)} timed out after ${Duration.format(timeout)}.`,
+          ),
+        ),
       ),
       Effect.tap((result) =>
         logDebug("Command completed.", commandResultLogFields(input, timeout, maxOutputBytes, result)),

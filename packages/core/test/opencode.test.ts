@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
+import { Deferred, Effect, Exit, Fiber, Logger, Schema } from "effect"
 import * as Duration from "effect/Duration"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
@@ -151,7 +151,7 @@ const collectProgressLogs = (events: AsyncIterable<Event>, sessionId = "ses_targ
 
     const errorLines = yield* TestConsole.errorLines
 
-    const decodeLog = Schema.decodeUnknownSync(
+    const decodeLog = Schema.decodeEffect(
       Schema.fromJsonString(
         Schema.Struct({
           message: Schema.String,
@@ -160,7 +160,7 @@ const collectProgressLogs = (events: AsyncIterable<Event>, sessionId = "ses_targ
       ),
     )
 
-    return errorLines.map((line) => decodeLog(String(line)))
+    return yield* Effect.forEach(errorLines, (line) => decodeLog(String(line)))
   }).pipe(Effect.provide(JsonLoggerLayer))
 
 const collectEffectConsole = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -172,7 +172,7 @@ const collectEffectConsole = <A, E>(effect: Effect.Effect<A, E>) =>
       errorLines: yield* TestConsole.errorLines,
       logLines: yield* TestConsole.logLines,
     }
-  }).pipe(Effect.provide(JsonLoggerLayer), Effect.provide(Layer.succeed(Logger.LogToStderr)(true)))
+  }).pipe(Effect.provide(JsonLoggerLayer), Effect.provideService(Logger.LogToStderr, true))
 
 const reduceProgressLogs = (events: ReadonlyArray<Event>) =>
   reduceOpenCodeProgressBatch(initialOpenCodeProgressState, events).logs

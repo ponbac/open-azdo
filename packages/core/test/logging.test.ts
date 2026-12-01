@@ -16,7 +16,7 @@ const collectConsoleLines = (jsonLogs: boolean, effect: Effect.Effect<unknown, n
     }
   }).pipe(
     Effect.provide(jsonLogs ? JsonLoggerLayer : PrettyLoggerLayer),
-    Effect.provide(Layer.succeed(Logger.LogToStderr)(true)),
+    Effect.provideService(Logger.LogToStderr, true),
   )
 
 describe("logging", () => {

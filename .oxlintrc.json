@@ -1,5 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error"
+  },
   "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node"],
   "ignorePatterns": [
     ".reference/**",
@@ -87,12 +90,13 @@
     {
       "files": ["**/*.test.ts"],
       "rules": {
-        "no-console": "off",
+        // Opt-in integration suites are switched on by environment variables.
         "node/no-process-env": "off"
       }
     },
     {
-      "files": ["apps/open-azdo/src/AppConfig.ts", "apps/open-azdo/src/Cli.ts", "apps/open-azdo/src/Runtime.ts"],
+      // The CLI entry passes the process environment to the model process, minus Azure job credentials.
+      "files": ["apps/open-azdo/src/Cli.ts"],
       "rules": {
         "node/no-process-env": "off"
       }

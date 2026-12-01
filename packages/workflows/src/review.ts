@@ -1,3 +1,5 @@
+export { PromptFileError, ReviewOutputValidationError } from "./errors"
+
 export {
   planReviewWorkflow,
   runReviewWorkflow,

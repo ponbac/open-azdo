@@ -16,7 +16,7 @@ const BatchRequestSchema = Schema.Struct({
 })
 
 const parseJsonBody = async (body: BodyInit | null | undefined) =>
-  Schema.decodeUnknownSync(Schema.fromJsonString(BatchRequestSchema))(await new Response(body).text())
+  Schema.decodeSync(Schema.fromJsonString(BatchRequestSchema))(await new Response(body).text())
 
 const isTitleOnlyBatchRequest = (body: { readonly fields?: ReadonlyArray<string> | undefined }) =>
   Array.isArray(body.fields) && body.fields.includes("System.Title") && body.fields.length === 1

@@ -1,0 +1,173 @@
+{
+  // The full lint gate: the syntax rules in `.oxlintrc.json` plus type-aware Effect rules.
+  // Every Effect rule is `error` or `off`, and each `off` says why. `bun run lint` also passes `--deny-warnings`.
+  "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
+  "extends": [
+    "./.oxlintrc.json",
+    "./node_modules/@effect/tsgo/oxlint-presets/strict.json",
+    // Ships its rules at `warn`; they are raised to `error` below.
+    "./node_modules/@effect/tsgo/oxlint-presets/effect-native.json"
+  ],
+  // `extends` does not carry ignore patterns, so this repeats the list in `.oxlintrc.json`.
+  "ignorePatterns": [
+    ".reference/**",
+    "node_modules/**",
+    ".turbo/**",
+    "dist/**",
+    "coverage/**",
+    "tmp/**",
+    "**/*.js",
+    "**/*.d.ts",
+    ".agent/**",
+    ".agents/**",
+    ".claude/**",
+    ".codex/**",
+    ".continue/**",
+    ".cursor/**",
+    ".gemini/**",
+    ".opencode/**",
+    ".pi/**",
+    ".roo/**",
+    ".windsurf/**",
+    "tools/oxlint/anti-slop/**"
+  ],
+  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "node", "effecttsgo"],
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "effecttsgo/abort-controller-in-effect": "error",
+    "effecttsgo/async-function": "error",
+    "effecttsgo/crypto-random-uuid": "error",
+    "effecttsgo/crypto-random-uuid-in-effect": "error",
+    "effecttsgo/extends-native-error": "error",
+    "effecttsgo/global-console": "error",
+    "effecttsgo/global-console-in-effect": "error",
+    "effecttsgo/global-date-in-effect": "error",
+    "effecttsgo/global-fetch": "error",
+    "effecttsgo/global-fetch-in-effect": "error",
+    "effecttsgo/global-random": "error",
+    "effecttsgo/global-random-in-effect": "error",
+    "effecttsgo/global-timers": "error",
+    "effecttsgo/global-timers-in-effect": "error",
+    "effecttsgo/instance-of-schema": "error",
+    "effecttsgo/new-promise": "error",
+    "effecttsgo/process-env": "error",
+    "effecttsgo/process-env-in-effect": "error",
+    "effecttsgo/promise-all-in-effect": "error",
+    "effecttsgo/promise-race-in-effect": "error",
+
+    // In no preset, but the code already follows them.
+    "effecttsgo/any-unknown-in-error-context": "error",
+    "effecttsgo/effect-do-notation": "error",
+    "effecttsgo/for-loop-push-to-for-each": "error",
+    "effecttsgo/map-map-error-to-map-both": "error",
+    "effecttsgo/missing-effect-service-dependency": "error",
+    "effecttsgo/nested-effect-gen-yield": "error",
+    "effecttsgo/prefer-schema-tagged-error": "error",
+    "effecttsgo/provide-merge-all-to-array": "error",
+    "effecttsgo/schema-union-of-literals": "error",
+    "effecttsgo/service-not-as-class": "error",
+    "effecttsgo/sql-tagged-row-type-to-sql-schema": "error",
+    "effecttsgo/type-union-to-schema-union": "error",
+    "effecttsgo/unnecessary-arrow-block": "error",
+
+    // Effect 4 APIs this CLI is built on (http, cli, process, testing) are marked unstable; the pinned version guards them.
+    "effecttsgo/unstable-api-usage": "off",
+    // A blanket finite check turns a computed NaN into a decode failure; the pricing decoder rejects bad rates per model.
+    "effecttsgo/schema-number": "off",
+    // The same unstable APIs show up in exported layer types.
+    "effecttsgo/api-stability-leak": "off",
+    // Parsing and formatting a given date is pure; `global-date-in-effect` covers clock reads.
+    "effecttsgo/global-date": "off",
+    // Pure decoders outside Effect may be synchronous; `schema-sync-in-effect` covers Effect code.
+    "effecttsgo/schema-sync": "off",
+    // Prompt, marker and log text is `JSON.stringify` of values built here and must stay byte-identical.
+    // Unsafe parsing stays banned by `no-restricted-properties`.
+    "effecttsgo/global-json": "off",
+    "effecttsgo/global-json-in-effect": "off",
+    "effecttsgo/prefer-schema-over-json": "off",
+    // A Bun CLI: node:fs, node:path and node:crypto are the intended APIs at the process edge.
+    "effecttsgo/node-builtin-import": "off",
+    // Service ids are namespaced by area; renaming them to file paths changes ids for no gain.
+    "effecttsgo/deterministic-keys": "off",
+    // Two steps that fail the same way share one `mapError` instead of repeating the typed error in each `catch`.
+    "effecttsgo/effect-try-without-catch": "off",
+    // `Effect.forEach` and `Effect.all` run in order by default, which is what these call sites rely on.
+    "effecttsgo/missing-concurrency-option": "off",
+    // Layers are provided per test; in source, `Effect.provide` stays in `Cli.ts` and `Main.ts`.
+    "effecttsgo/strict-effect-provide": "off",
+    // Schemas are constants with an interface beside them, not classes.
+    "effecttsgo/new-schema-class": "off",
+    "effecttsgo/prefer-schema-type-property": "off",
+    // Functions here take their inputs directly and are not a dual library API.
+    "effecttsgo/missed-pipeable-opportunity": "off",
+    "effecttsgo/missing-pipeable-signature": "off",
+    // `yield*` inside a call reads fine when nothing else happens on the line.
+    "effecttsgo/yield-in-call-argument": "off",
+    // These two ask for opposite import styles.
+    "effecttsgo/prefer-barrel-import": "off",
+    "effecttsgo/prefer-namespace-import": "off",
+    // Optional strings and lists are tested by truthiness throughout.
+    "effecttsgo/strict-boolean-expressions": "off",
+    // Native collection and string methods are the house style.
+    "effecttsgo/prefer-effect-array": "off",
+    "effecttsgo/prefer-effect-record": "off",
+    "effecttsgo/prefer-effect-string": "off",
+
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "JSON",
+        "property": "parse",
+        "message": "Decode with Schema.fromJsonString so bad input is a typed error."
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["**/*.test.ts", "**/test/**/*.ts"],
+      "rules": {
+        // Fakes stand in for promise-based APIs: fetch handlers, the OpenCode SDK, fs fixtures and Bun.serve.
+        "effecttsgo/abort-controller-in-effect": "off",
+        "effecttsgo/async-function": "off",
+        "effecttsgo/new-promise": "off",
+        // The opt-in integration suites are switched on by environment variables.
+        "effecttsgo/process-env": "off",
+        // Assertions read back JSON the code under test just wrote; a throw is the failure we want.
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      // Plain scripts, run by hand or by the release; nothing in the CLI imports them. They await Bun directly,
+      // and publishing steps run through injected, tested dependencies.
+      "files": ["apps/open-azdo/src/PublishRelease.ts", "packages/core/scripts/**/*.ts"],
+      "rules": {
+        "effecttsgo/async-function": "off"
+      }
+    },
+    {
+      // The pricing sync downloads one public JSON file and has no Effect runtime.
+      "files": ["packages/core/scripts/**/*.ts"],
+      "rules": {
+        "effecttsgo/global-fetch": "off"
+      }
+    },
+    {
+      // Browser React code: Shiki and dynamic imports hand back promises, and there is no Effect runtime.
+      "files": ["apps/sandbox/src/**/*.tsx"],
+      "rules": {
+        "effecttsgo/async-function": "off"
+      }
+    },
+    {
+      // Adapts the promise-based OpenCode SDK, whose async iterators and stream teardown need async callbacks
+      // and an AbortController that outlives the Effect that created it.
+      "files": ["packages/core/src/opencode/internal/Layers/OpenCodeSdkRuntime.ts"],
+      "rules": {
+        "effecttsgo/abort-controller-in-effect": "off",
+        "effecttsgo/async-function": "off"
+      }
+    }
+  ]
+}

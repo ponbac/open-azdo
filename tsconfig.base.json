@@ -15,7 +15,13 @@
     "plugins": [
       {
         "name": "@effect/language-service",
-        "ignoreEffectWarningsInTscExitCode": true
+        // TaggedErrors are told apart by their unique literal `_tag`, so only other Schema classes need a brand.
+        "brandedSchemaClasses": ["Class", "TaggedClass", "Error", "Opaque"],
+        // Oxlint enforces the Effect rules (see .oxlintrc.effect.json); these match its `off` list.
+        "diagnosticSeverity": {
+          "schemaNumber": "off",
+          "unstableApiUsage": "off"
+        }
       }
     ]
   }

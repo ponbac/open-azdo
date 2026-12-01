@@ -8,12 +8,26 @@
     },
     "typecheck": {
       "dependsOn": ["^typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "!.turbo/**", "!dist/**", "!coverage/**", "!tsconfig.tsbuildinfo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "!.turbo/**",
+        "!dist/**",
+        "!coverage/**",
+        "!tsconfig.tsbuildinfo"
+      ],
       "outputs": []
     },
     "typecheck:tsc": {
       "dependsOn": ["^typecheck:tsc"],
-      "inputs": ["$TURBO_DEFAULT$", "!.turbo/**", "!dist/**", "!coverage/**", "!tsconfig.tsbuildinfo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/tsconfig.base.json",
+        "!.turbo/**",
+        "!dist/**",
+        "!coverage/**",
+        "!tsconfig.tsbuildinfo"
+      ],
       "outputs": []
     },
     "test": {

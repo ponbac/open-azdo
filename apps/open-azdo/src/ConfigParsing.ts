@@ -35,7 +35,7 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
     return yield* invalidOpenCodeTimeout(value, "Timeout must include an explicit unit.")
   }
 
-  const duration = yield* Schema.decodeUnknownEffect(Schema.DurationFromString)(trimmed).pipe(
+  const duration = yield* Schema.decodeEffect(Schema.DurationFromString)(trimmed).pipe(
     Effect.mapError((cause) =>
       invalidOpenCodeTimeout(value, "Timeout must use Effect duration syntax with an explicit unit.", cause),
     ),
@@ -54,7 +54,7 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
 
 /** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client, branding the URL as configured. */
 export const validateCollectionUrl = (collectionUrl: string) =>
-  Schema.decodeUnknownEffect(CollectionUrl)(collectionUrl).pipe(
+  Schema.decodeEffect(CollectionUrl)(collectionUrl).pipe(
     Effect.mapError(
       (error) =>
         new ConfigError({

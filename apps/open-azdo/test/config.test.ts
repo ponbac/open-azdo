@@ -40,9 +40,7 @@ describe("config", () => {
   })
 
   const resolveSandboxCaptureConfig = (cliInput: SandboxCaptureCliInput, env: Record<string, string | undefined>) =>
-    Effect.gen(function* () {
-      return yield* SandboxCaptureConfig
-    }).pipe(
+    SandboxCaptureConfig.pipe(
       Effect.provide(
         SandboxCaptureConfigLive.pipe(
           Layer.provide(Layer.succeed(SandboxCaptureCommandInput, cliInput)),
