@@ -15,7 +15,12 @@
     "plugins": [
       {
         "name": "@effect/language-service",
-        "ignoreEffectWarningsInTscExitCode": true
+        // Oxlint enforces the Effect rules (see .oxlintrc.effect.json); these match its `off` list.
+        "diagnosticSeverity": {
+          "schemaClassMissingBrand": "off",
+          "schemaNumber": "off",
+          "unstableApiUsage": "off"
+        }
       }
     ]
   }

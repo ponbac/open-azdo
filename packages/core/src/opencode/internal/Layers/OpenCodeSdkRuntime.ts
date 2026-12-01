@@ -98,12 +98,7 @@ const awaitWithin = <A, E, R>(
 ) =>
   effect.pipe(
     Effect.timeoutOption(timeout),
-    Effect.flatMap((result) =>
-      Option.match(result, {
-        onNone: () => Effect.fail(onTimeout()),
-        onSome: Effect.succeed,
-      }),
-    ),
+    Effect.flatMap((result) => Effect.fromOption(result, onTimeout)),
   )
 
 const ignoreFailure = <E>(effect: Effect.Effect<unknown, E>) =>
@@ -399,8 +394,7 @@ export const runOpenCodeProgressLogger = ({
 
 const ServerReadyLine = Schema.fromJsonString(Schema.Struct({ url: Schema.String }))
 
-const readReadyUrl = (line: string) =>
-  Schema.decodeUnknownOption(ServerReadyLine)(line).pipe(Option.map(({ url }) => url))
+const readReadyUrl = (line: string) => Schema.decodeOption(ServerReadyLine)(line).pipe(Option.map(({ url }) => url))
 
 /**
  * Waits for the `--stdio` ready line while draining server output for the
@@ -934,7 +928,7 @@ const validatePromptModel = ({
         ),
     })
 
-    const models = yield* Schema.decodeUnknownEffect(OpenCodeModelSummaryListSchema)(response?.data).pipe(
+    const models = yield* Schema.decodeEffect(OpenCodeModelSummaryListSchema)(response?.data).pipe(
       Effect.mapError((error) =>
         toInvocationError(
           {

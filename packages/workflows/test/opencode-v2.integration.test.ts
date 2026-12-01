@@ -58,9 +58,7 @@ const taskFileFromSystem = (request: typeof ChatRequest.Type) => {
 
   const path = /^Task file: (.+)$/mu.exec(system)?.[1]
 
-  return path
-    ? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))(path))
-    : undefined
+  return path ? Option.getOrUndefined(Schema.decodeOption(Schema.fromJsonString(Schema.String))(path)) : undefined
 }
 
 /** Minimal OpenAI-compatible chat endpoint that replays a scripted conversation. */
@@ -228,7 +226,7 @@ describe.skipIf(!binary)("OpenCode V2 runtime", () => {
         format: { type: "json_schema", schema: ReviewResultJsonSchema },
         ...overrides,
       })
-    }).pipe(Effect.provide(OpenCodeRunnerLive.pipe(Layer.provide(BaseRuntimeLayer))), Effect.provide(BaseRuntimeLayer))
+    }).pipe(Effect.provide(OpenCodeRunnerLive.pipe(Layer.provideMerge(BaseRuntimeLayer))))
 
   it.live(
     "returns a corrected submission that many later steps pushed down the history",

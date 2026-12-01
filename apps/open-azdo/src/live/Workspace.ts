@@ -25,10 +25,11 @@ const requireMetadataField = (value: string | undefined, label: string) =>
       )
 
 const writeAskPassScript = (directory: string) =>
-  Effect.tryPromise({
-    try: async () => {
-      const scriptPath = join(directory, "git-askpass.sh")
-      await writeFile(
+  Effect.gen(function* () {
+    const scriptPath = join(directory, "git-askpass.sh")
+
+    yield* Effect.tryPromise(() =>
+      writeFile(
         scriptPath,
         `#!/usr/bin/env sh
 case "$1" in
@@ -38,18 +39,21 @@ case "$1" in
 esac
 `,
         "utf8",
-      )
-      await chmod(scriptPath, 0o700)
+      ),
+    )
+    yield* Effect.tryPromise(() => chmod(scriptPath, 0o700))
 
-      return scriptPath
-    },
-    catch: (error) =>
-      new MissingGitHistoryError({
-        message: "Failed to prepare sandbox git authentication helper.",
-        remediation: String(error),
-        cause: error,
-      }),
-  })
+    return scriptPath
+  }).pipe(
+    Effect.mapError(
+      ({ cause }) =>
+        new MissingGitHistoryError({
+          message: "Failed to prepare sandbox git authentication helper.",
+          remediation: String(cause),
+          cause,
+        }),
+    ),
+  )
 
 const targetRemoteRef = (targetRefName: string) => `refs/remotes/origin/${targetRefName.replace(/^refs\/heads\//, "")}`
 

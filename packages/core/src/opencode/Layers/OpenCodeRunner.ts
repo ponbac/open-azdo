@@ -98,4 +98,4 @@ const makeOpenCodeRunner = Effect.gen(function* () {
 
 export const OpenCodeRunnerLayer = Layer.effect(OpenCodeRunner, makeOpenCodeRunner)
 
-export const OpenCodeRunnerLive = OpenCodeRunnerLayer.pipe(Layer.provideMerge(OpenCodeSdkRuntimeLive))
+export const OpenCodeRunnerLive = OpenCodeRunnerLayer.pipe(Layer.provide(OpenCodeSdkRuntimeLive))

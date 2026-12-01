@@ -188,7 +188,7 @@ const baseCapture = {
 
 describe("sandbox capture", () => {
   test("decodes a complete capture artifact", () => {
-    const decoded = Schema.decodeUnknownSync(SandboxCaptureSchema)(baseCapture)
+    const decoded = Schema.decodeSync(SandboxCaptureSchema)(baseCapture)
 
     expect(decoded.target.pullRequestId).toBe(42)
     expect(decoded.review.summaryPass.fallbackUsed).toBe(false)

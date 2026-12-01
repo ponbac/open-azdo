@@ -56,9 +56,7 @@ export const makeReviewCliInput = (overrides: Partial<ReviewCliInput> = {}): Rev
 })
 
 export const resolveAppConfig = (cliInput: ReviewCliInput, env: Record<string, string | undefined>) =>
-  Effect.gen(function* () {
-    return yield* AppConfig
-  }).pipe(
+  AppConfig.pipe(
     Effect.provide(
       AppConfigLive.pipe(
         Layer.provide(Layer.succeed(ReviewCommandInput, cliInput)),

@@ -1,4 +1,4 @@
-import { Effect, Match, Option, Schema } from "effect"
+import { Effect, Match, Schema } from "effect"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
@@ -190,9 +190,7 @@ const WorkItemAssignedToSchema = Schema.Union([
 
 // Work item custom fields are sparse and heterogeneous. Ignore malformed optional
 // enrichment fields at the response boundary while keeping required IDs strict.
-const OptionalTextField = Schema.optionalKey(Schema.String).pipe(
-  Schema.catchDecoding(() => Effect.succeed(Option.none())),
-)
+const OptionalTextField = Schema.optionalKey(Schema.String).pipe(Schema.catchDecoding(() => Effect.succeedNone))
 
 /** Accept complete decimal integers, never blank strings, hexadecimal values, or numeric prefixes. */
 export const WorkItemIntegerSchema = Schema.Union([
@@ -204,7 +202,7 @@ export const WorkItemIntegerSchema = Schema.Union([
 ])
 
 const OptionalIntegerField = Schema.optionalKey(WorkItemIntegerSchema).pipe(
-  Schema.catchDecoding(() => Effect.succeed(Option.none())),
+  Schema.catchDecoding(() => Effect.succeedNone),
 )
 
 const WorkItemFieldsSchema = Schema.Struct({
@@ -213,7 +211,7 @@ const WorkItemFieldsSchema = Schema.Struct({
   "System.State": OptionalTextField,
   "Microsoft.VSTS.Common.Priority": OptionalIntegerField,
   "System.AssignedTo": Schema.optionalKey(WorkItemAssignedToSchema).pipe(
-    Schema.catchDecoding(() => Effect.succeed(Option.none())),
+    Schema.catchDecoding(() => Effect.succeedNone),
   ),
   "System.Description": OptionalTextField,
   "Microsoft.VSTS.Common.AcceptanceCriteria": OptionalTextField,

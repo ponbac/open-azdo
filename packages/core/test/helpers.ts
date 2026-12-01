@@ -179,8 +179,7 @@ export function makeOpenCodeSdkRuntime(
   }
 }
 
-export const makeRealGitExecLayer = () =>
-  GitExecLive.pipe(Layer.provide(ProcessRunnerLive.pipe(Layer.provide(BaseRuntimeLayer))))
+export const RealGitExecLayer = GitExecLive.pipe(Layer.provide(ProcessRunnerLive.pipe(Layer.provide(BaseRuntimeLayer))))
 
 export function makeOpenCodeLiveLayer(sdkRuntime: OpenCodeSdkRuntime["Service"]) {
   return OpenCodeRunnerLayer.pipe(

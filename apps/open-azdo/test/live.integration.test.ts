@@ -33,7 +33,7 @@ const resolveLiveTimeout = () => {
     return DEFAULT_LIVE_TIMEOUT
   }
 
-  const duration = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.DurationFromString)(value))
+  const duration = Option.getOrUndefined(Schema.decodeOption(Schema.DurationFromString)(value))
 
   return duration && Duration.isFinite(duration) && Duration.isPositive(duration) ? duration : DEFAULT_LIVE_TIMEOUT
 }

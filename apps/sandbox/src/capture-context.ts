@@ -32,13 +32,13 @@ const PromptContextSchema = Schema.Struct({
       omittedCount: Schema.Int,
       items: Schema.Array(PromptThreadSchema),
     }),
-  ).pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),
+  ).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
   connectedWorkItems: Schema.optionalKey(
     Schema.Struct({
       omittedCount: Schema.Int,
       items: SandboxCaptureSchema.fields.workItems,
     }),
-  ).pipe(Schema.catchDecoding(() => Effect.succeed(Option.none()))),
+  ).pipe(Schema.catchDecoding(() => Effect.succeedNone)),
 })
 
 const PROMPT_CONTEXT_HEADER = /(?:^|\n)Pull request context:[ \t]*\r?\n/g

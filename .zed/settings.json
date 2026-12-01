@@ -6,13 +6,13 @@
   "lsp": {
     "effect-tsgo": {
       "settings": {
-        "package_version": "0.63.0"
+        "package_version": "0.74.1"
       }
     },
     "oxlint": {
       "initialization_options": {
         "settings": {
-          "configPath": ".oxlintrc.json",
+          "configPath": ".oxlintrc.effect.json",
           "run": "onType",
           "disableNestedConfig": true,
           "unusedDisableDirectives": "deny"

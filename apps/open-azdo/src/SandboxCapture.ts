@@ -191,17 +191,16 @@ export const executeSandboxCapture = Effect.scoped(
       capturedAt,
     })
 
-    yield* Effect.tryPromise({
-      try: async () => {
-        await mkdir(dirname(config.output), { recursive: true })
-        await writeFile(config.output, `${JSON.stringify(capture)}\n`, "utf8")
-      },
-      catch: (error) =>
-        new OperationalError({
-          message: `Failed to write sandbox capture to ${config.output}: ${String(error)}`,
-          cause: error,
-        }),
-    })
+    yield* Effect.tryPromise(() => mkdir(dirname(config.output), { recursive: true })).pipe(
+      Effect.andThen(Effect.tryPromise(() => writeFile(config.output, `${JSON.stringify(capture)}\n`, "utf8"))),
+      Effect.mapError(
+        ({ cause }) =>
+          new OperationalError({
+            message: `Failed to write sandbox capture to ${config.output}: ${String(cause)}`,
+            cause,
+          }),
+      ),
+    )
 
     const summary = {
       status: "ok",

@@ -50,7 +50,7 @@ const PackageManifest = Schema.StructWithRest(Schema.Struct({ name: Schema.Strin
 ])
 
 /** Parsed npm manifest with release identity and all JSON metadata retained for a lossless version bump. */
-interface PackageManifest extends Schema.Schema.Type<typeof PackageManifest> {}
+type PackageManifest = typeof PackageManifest.Type
 
 const decodePackageManifest = Schema.decodeUnknownSync(Schema.fromJsonString(PackageManifest))
 
