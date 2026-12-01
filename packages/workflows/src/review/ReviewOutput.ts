@@ -122,15 +122,15 @@ export const decodeReviewResult = (
   managedFindingCandidateIds: ReadonlySet<ThreadId> = new Set<ThreadId>(),
 ) =>
   Schema.decodeUnknownEffect(ReviewResultSchema)(payload).pipe(
-    Effect.mapError(
-      (error) =>
+    Effect.mapBoth({
+      onFailure: (error) =>
         new ReviewOutputValidationError({
           message: "Model output did not match the ReviewResult schema.",
           issues: [String(error)],
           cause: error,
         }),
-    ),
-    Effect.map((decoded) => normalizeReviewResult(decoded, changedLinesByFile, managedFindingCandidateIds)),
+      onSuccess: (decoded) => normalizeReviewResult(decoded, changedLinesByFile, managedFindingCandidateIds),
+    }),
   )
 
 /**

@@ -63,7 +63,7 @@ bun run --cwd packages/core typecheck:tsc
 
 `bun install` runs `effect-tsgo patch --typescript --oxlint` to add Effect support to the workspace compiler and Oxlint. VS Code uses the native SDK at `node_modules/typescript/bin`; Zed uses the Effect TSGo extension, pinned to the same Effect tooling release. The tsconfig plugin name remains `@effect/language-service` because the native integration reads that configuration key.
 
-Effect diagnostics are enforced. `bun run lint` uses `.oxlintrc.effect.json`, where every rule is `error` or `off` with a reason, and fails on warnings. Effect warnings also fail typechecks. `bun run lint:syntax` is available for syntax-only linting.
+Effect diagnostics are enforced. `bun run lint` uses `.oxlintrc.effect.json`, where every Effect rule is `error` or `off` with a reason, and fails on warnings. Effect warnings also fail typechecks. `bun run lint:syntax` is available for syntax-only linting.
 
 Generated `**/*.js` and `**/*.d.ts` files are intentionally excluded from linting so Oxlint's type-aware mode only reports on source TypeScript.
 

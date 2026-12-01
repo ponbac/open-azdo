@@ -172,17 +172,18 @@ const makeProcessRunner = Effect.gen(function* () {
           collectOutput(input, handle.stdout, "stdout", maxOutputBytes),
           collectOutput(input, handle.stderr, "stderr", maxOutputBytes),
           handle.exitCode.pipe(
-            Effect.map((value) => Number(value)),
-            Effect.mapError((error) =>
-              toCommandExecutionError(
-                input,
-                `${input.operation} failed to read exit code.`,
-                `Failed to read exit code for ${commandLabel(input)}.`,
-                "",
-                -1,
-                error,
-              ),
-            ),
+            Effect.mapBoth({
+              onFailure: (error) =>
+                toCommandExecutionError(
+                  input,
+                  `${input.operation} failed to read exit code.`,
+                  `Failed to read exit code for ${commandLabel(input)}.`,
+                  "",
+                  -1,
+                  error,
+                ),
+              onSuccess: (value) => Number(value),
+            }),
           ),
         ],
         { concurrency: "unbounded" },

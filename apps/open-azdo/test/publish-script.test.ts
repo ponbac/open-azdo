@@ -76,14 +76,15 @@ const createTestRepo = async (): Promise<TestSetup> => {
   }
 }
 
-const makeRunner = (
-  repo: TestSetup,
-  options: {
-    readonly latestReleasedVersion: string
-    readonly commandCalls: CommandCall[]
-  },
-) => {
-  return async (request: CommandCall) => {
+const makeRunner =
+  (
+    repo: TestSetup,
+    options: {
+      readonly latestReleasedVersion: string
+      readonly commandCalls: CommandCall[]
+    },
+  ) =>
+  async (request: CommandCall) => {
     options.commandCalls.push(request)
 
     if (request.command === "npm" && request.args[0] === "whoami") {
@@ -117,7 +118,6 @@ const makeRunner = (
 
     throw new Error(`Unexpected command ${request.command} ${request.args.join(" ")}`)
   }
-}
 
 const readVersionState = async (repo: TestSetup) => ({
   packageManifest: await readFile(repo.packageManifestPath, "utf8"),
