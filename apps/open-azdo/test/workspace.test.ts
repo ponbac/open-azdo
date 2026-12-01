@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs"
 import { rm } from "node:fs/promises"
 
-import { describe, expect, test } from "bun:test"
-import { Effect, Exit, Layer, Redacted } from "effect"
+import { describe, expect, it } from "@effect/vitest"
+import { Cause, Effect, Exit, Layer, Option, Redacted } from "effect"
 
 import { BaseRuntimeLayer } from "@open-azdo/core/base-runtime"
 import { GitCommandError } from "@open-azdo/core/errors"
@@ -10,7 +10,7 @@ import { GitExec, GitExecLive } from "@open-azdo/core/git"
 import { ProcessRunnerLive } from "@open-azdo/core/process-runner"
 
 import { prepareSandboxWorkspace } from "../src/live/Workspace"
-import { createFixtureRepo } from "./helpers"
+import { createFixtureRepo, withTempRepo } from "./helpers"
 
 const makeGitLayer = () => {
   const processRunnerLayer = ProcessRunnerLive.pipe(Layer.provide(BaseRuntimeLayer))
@@ -19,11 +19,11 @@ const makeGitLayer = () => {
 }
 
 describe("sandbox workspace", () => {
-  test("uses the provided workspace when it already has the required git history", async () => {
-    const fixture = await createFixtureRepo()
+  it.live("uses the provided workspace when it already has the required git history", () =>
+    Effect.gen(function* () {
+      const fixture = yield* withTempRepo(createFixtureRepo)
 
-    const prepared = await Effect.scoped(
-      prepareSandboxWorkspace({
+      const prepared = yield* prepareSandboxWorkspace({
         requestedWorkspace: fixture.repoDir,
         metadata: {
           title: "Feature PR",
@@ -37,75 +37,77 @@ describe("sandbox workspace", () => {
           workItemRefs: [],
         },
         token: Redacted.make("system-token"),
-      }),
-    ).pipe(Effect.provide(makeGitLayer()), Effect.runPromise)
+      }).pipe(Effect.provide(makeGitLayer()))
 
-    expect(prepared.mode).toBe("provided")
-    expect(prepared.path).toBe(fixture.repoDir)
-  })
+      expect(prepared.mode).toBe("provided")
+      expect(prepared.path).toBe(fixture.repoDir)
+    }),
+  )
 
-  test("creates and cleans up a temporary workspace when no checkout is provided", async () => {
-    const fixture = await createFixtureRepo()
-    let temporaryPath = ""
+  it.live("creates and cleans up a temporary workspace when no checkout is provided", () =>
+    Effect.gen(function* () {
+      const fixture = yield* withTempRepo(createFixtureRepo)
+      let temporaryPath = ""
 
-    const prepared = await Effect.scoped(
-      prepareSandboxWorkspace({
-        requestedWorkspace: undefined,
-        metadata: {
-          title: "Feature PR",
-          description: "Adds a new export",
-          sourceRefName: "refs/heads/feature",
-          targetRefName: "refs/heads/main",
-          sourceCommitId: fixture.featureSha,
-          repository: {
-            remoteUrl: fixture.repoDir,
+      const prepared = yield* Effect.scoped(
+        prepareSandboxWorkspace({
+          requestedWorkspace: undefined,
+          metadata: {
+            title: "Feature PR",
+            description: "Adds a new export",
+            sourceRefName: "refs/heads/feature",
+            targetRefName: "refs/heads/main",
+            sourceCommitId: fixture.featureSha,
+            repository: {
+              remoteUrl: fixture.repoDir,
+            },
+            workItemRefs: [],
           },
-          workItemRefs: [],
-        },
-        token: Redacted.make("system-token"),
-      }).pipe(
-        Effect.tap((workspace) =>
-          Effect.sync(() => {
-            temporaryPath = workspace.path
-          }),
-        ),
-      ),
-    ).pipe(Effect.provide(makeGitLayer()), Effect.runPromise)
-
-    expect(prepared.mode).toBe("temporary")
-    expect(temporaryPath.length).toBeGreaterThan(0)
-    expect(existsSync(temporaryPath)).toBe(false)
-  })
-
-  test("falls back to the source commit when the source branch ref is no longer available", async () => {
-    const calls: Array<ReadonlyArray<string>> = []
-
-    const gitLayer = Layer.succeed(GitExec, {
-      execute: (input) => {
-        calls.push(input.args)
-
-        if (input.args[0] === "fetch" && input.args.at(-1) === "refs/heads/feature") {
-          return Effect.fail(
-            new GitCommandError({
-              message: "git fetch failed: fatal: couldn't find remote ref refs/heads/feature",
-              operation: input.operation,
-              command: `git ${input.args.join(" ")}`,
-              cwd: input.cwd,
-              detail: "git fetch failed: fatal: couldn't find remote ref refs/heads/feature",
+          token: Redacted.make("system-token"),
+        }).pipe(
+          Effect.tap((workspace) =>
+            Effect.sync(() => {
+              temporaryPath = workspace.path
             }),
-          )
-        }
+          ),
+        ),
+      ).pipe(Effect.provide(makeGitLayer()))
 
-        return Effect.succeed({
-          exitCode: 0,
-          stdout: "",
-          stderr: "",
-        })
-      },
-    })
+      expect(prepared.mode).toBe("temporary")
+      expect(temporaryPath.length).toBeGreaterThan(0)
+      expect(existsSync(temporaryPath)).toBe(false)
+    }),
+  )
 
-    const prepared = await Effect.scoped(
-      prepareSandboxWorkspace({
+  it.effect("falls back to the source commit when the source branch ref is no longer available", () =>
+    Effect.gen(function* () {
+      const calls: Array<ReadonlyArray<string>> = []
+
+      const gitLayer = Layer.succeed(GitExec, {
+        execute: (input) => {
+          calls.push(input.args)
+
+          if (input.args[0] === "fetch" && input.args.at(-1) === "refs/heads/feature") {
+            return Effect.fail(
+              new GitCommandError({
+                message: "git fetch failed: fatal: couldn't find remote ref refs/heads/feature",
+                operation: input.operation,
+                command: `git ${input.args.join(" ")}`,
+                cwd: input.cwd,
+                detail: "git fetch failed: fatal: couldn't find remote ref refs/heads/feature",
+              }),
+            )
+          }
+
+          return Effect.succeed({
+            exitCode: 0,
+            stdout: "",
+            stderr: "",
+          })
+        },
+      })
+
+      const prepared = yield* prepareSandboxWorkspace({
         requestedWorkspace: undefined,
         metadata: {
           title: "Completed PR",
@@ -119,43 +121,47 @@ describe("sandbox workspace", () => {
           workItemRefs: [],
         },
         token: Redacted.make("system-token"),
-      }),
-    ).pipe(Effect.provide(gitLayer), Effect.runPromise)
+      }).pipe(Effect.provide(gitLayer))
 
-    expect(prepared.mode).toBe("temporary")
-    expect(calls).toEqual([
-      ["init", "--initial-branch=main"],
-      ["remote", "add", "origin", "https://example.invalid/repo.git"],
-      ["fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main"],
-      ["fetch", "--no-tags", "origin", "refs/heads/feature"],
-      ["fetch", "--no-tags", "origin", "abc123"],
-      ["checkout", "--detach", "abc123"],
-    ])
-  })
+      expect(prepared.mode).toBe("temporary")
+      expect(calls).toEqual([
+        ["init", "--initial-branch=main"],
+        ["remote", "add", "origin", "https://example.invalid/repo.git"],
+        ["fetch", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main"],
+        ["fetch", "--no-tags", "origin", "refs/heads/feature"],
+        ["fetch", "--no-tags", "origin", "abc123"],
+        ["checkout", "--detach", "abc123"],
+      ])
+    }),
+  )
 
-  test.each(["failure", "interruption"] as const)("cleans up a temporary workspace after setup %s", async (mode) => {
-    let temporaryPath = ""
+  it.effect.each(["failure", "interruption"] as const)("cleans up a temporary workspace after setup %s", (mode) =>
+    Effect.gen(function* () {
+      let temporaryPath = ""
 
-    const gitLayer = Layer.succeed(GitExec, {
-      execute: (input) => {
-        temporaryPath = input.cwd
+      const gitLayer = Layer.succeed(GitExec, {
+        execute: (input) => {
+          temporaryPath = input.cwd
 
-        return mode === "interruption"
-          ? Effect.interrupt
-          : Effect.fail(
-              new GitCommandError({
-                message: "setup failed",
-                operation: input.operation,
-                command: "git init",
-                cwd: input.cwd,
-                detail: "setup failed",
-              }),
-            )
-      },
-    })
+          return mode === "interruption"
+            ? Effect.interrupt
+            : Effect.fail(
+                new GitCommandError({
+                  message: "setup failed",
+                  operation: input.operation,
+                  command: "git init",
+                  cwd: input.cwd,
+                  detail: "setup failed",
+                }),
+              )
+        },
+      })
 
-    try {
-      const exit = await Effect.scoped(
+      yield* Effect.addFinalizer(() =>
+        temporaryPath ? Effect.promise(() => rm(temporaryPath, { recursive: true, force: true })) : Effect.void,
+      )
+
+      const exit = yield* Effect.scoped(
         prepareSandboxWorkspace({
           requestedWorkspace: undefined,
           metadata: {
@@ -168,15 +174,18 @@ describe("sandbox workspace", () => {
           },
           token: Redacted.make("system-token"),
         }),
-      ).pipe(Effect.provide(gitLayer), Effect.runPromiseExit)
+      ).pipe(Effect.provide(gitLayer), Effect.exit)
 
-      expect(Exit.isFailure(exit)).toBe(true)
+      const failure = Exit.isFailure(exit) ? exit.cause : Cause.empty
+
+      if (mode === "interruption") {
+        expect(Cause.hasInterruptsOnly(failure)).toBe(true)
+      } else {
+        expect(Option.getOrUndefined(Cause.findErrorOption(failure))?._tag).toBe("@open-azdo/core/GitCommandError")
+      }
+
       expect(temporaryPath.length).toBeGreaterThan(0)
       expect(existsSync(temporaryPath)).toBe(false)
-    } finally {
-      if (temporaryPath) {
-        await rm(temporaryPath, { recursive: true, force: true })
-      }
-    }
-  })
+    }),
+  )
 })

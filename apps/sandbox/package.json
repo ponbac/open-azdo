@@ -9,7 +9,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 4318 --strictPort",
     "typecheck": "tsc --noEmit",
     "typecheck:tsc": "tsc --noEmit",
-    "test": "bun test --pass-with-no-tests"
+    "test": "bun --bun vitest run --config ../../vitest.config.ts"
   },
   "dependencies": {
     "@open-azdo/sandbox": "workspace:*",

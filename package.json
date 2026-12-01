@@ -18,7 +18,7 @@
     "lint": "bun run lint:type-aware",
     "lint:type-aware": "oxlint --config .oxlintrc.json --type-aware --type-check apps packages --report-unused-disable-directives",
     "lint:syntax": "oxlint --config .oxlintrc.json apps packages --report-unused-disable-directives",
-    "fmt": "oxfmt --write apps packages AGENTS.md README.md package.json turbo.json tsconfig.base.json tsconfig.json",
+    "fmt": "oxfmt --write apps packages AGENTS.md README.md package.json turbo.json tsconfig.base.json tsconfig.json vitest.config.ts",
     "test": "turbo run test",
     "test:integration": "bun --env-file=../../.env.integration.local run --cwd apps/open-azdo test:integration",
     "check": "bun run fmt && bun run lint && bun run test",
@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@effect/tsgo": "0.63.0",
+    "@effect/vitest": "4.1.7",
     "@oxlint/plugins": "1.90.0",
     "@types/bun": "1.4.4",
     "@types/turndown": "5.0.6",
@@ -34,7 +35,8 @@
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
     "turbo": "^2.11.10",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
   },
   "overrides": {
     "effect": "4.1.7"

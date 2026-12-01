@@ -1,6 +1,4 @@
-import { rm } from "node:fs/promises"
-
-import { describe, expect, test } from "bun:test"
+import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"
 import * as ConfigProvider from "effect/ConfigProvider"
 import { FetchHttpClient } from "effect/http"
@@ -15,6 +13,7 @@ import {
   makeOpenCodeRunner,
   makeReviewCliInput,
   makeSilentRuntimeLayer,
+  withTempRepo,
 } from "./helpers"
 import type { OpenCodeRunResult } from "@open-azdo/core/opencode"
 import { OpenCodeInvocationError, OpenCodeOutputError } from "@open-azdo/core/errors"
@@ -433,10 +432,10 @@ const runReview = (
     ),
   )
 
-  return Effect.runPromise(effect.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchMock)))
+  return effect.pipe(Effect.provideService(FetchHttpClient.Fetch, fetchMock))
 }
 
-const runReviewScenario = async ({
+const runReviewScenario = ({
   opencode,
   featureContent,
   envOverrides = () => ({}),
@@ -461,293 +460,297 @@ const runReviewScenario = async ({
     fixture: FixtureRepo,
   ) => Response | undefined
   readonly capturePrompt?: boolean
-}) => {
-  const fixture = await createFixtureRepo(featureContent)
-  let prompt: string | undefined
-  let summaryPrompt: string | undefined
-
-  const { fetchMock, calls } = makeFetchMock((url, init) => {
-    if (url.endsWith("/_apis/connectionData")) {
-      return Response.json({ authenticatedUser: { id: BOT_ID } })
-    }
-
-    if (url.includes("/pullRequests/42?includeWorkItemRefs=true&api-version=7.1") && init?.method === "GET") {
-      return buildPullRequestResponse(fixture)
-    }
-
-    if (url.endsWith("/threads?api-version=7.1") && init?.method === "GET") {
-      return buildThreadsResponse(fixture)
-    }
-
-    const extraResponse = buildExtraResponse?.(url, init, fixture)
-
-    if (extraResponse) {
-      return extraResponse
-    }
-
-    return Response.json({ id: calls.length })
-  })
-
-  const configEnv = {
-    ...makeBaseEnv(),
-    BUILD_SOURCESDIRECTORY: fixture.repoDir,
-    ...envOverrides(fixture),
-  }
-
-  try {
-    const exitCode = await runReview(fixture.repoDir, configEnv, fetchMock, opencode, (value, pass) => {
-      if (!capturePrompt) {
-        return
-      }
-
-      if (pass === "review") {
-        prompt = value
-
-        return
-      }
-
-      summaryPrompt = value
-    })
-
-    return {
-      calls,
-      exitCode,
-      fixture,
-      prompt,
-      summaryPrompt,
-    }
-  } finally {
-    await rm(fixture.repoDir, { recursive: true, force: true })
-  }
-}
-
-describe("e2e", () => {
-  test("updates one failure-only thread across retries and closes it after recovery", async () => {
-    let failReview = true
-    const store = makeThreadStore()
-
-    const run = () =>
-      runReviewScenario({
-        opencode: {
-          review: failReview
-            ? {
-                type: "typed-failure",
-                error: new OpenCodeInvocationError({ message: "Provider unavailable", stderr: "", exitCode: -1 }),
-              }
-            : { type: "success", output: passingFollowUpOutput },
-        },
-        capturePrompt: true,
-        buildPullRequestResponse: () =>
-          Response.json({ title: "Feature PR", description: "Adds a new export", workItemRefs: [] }),
-        buildThreadsResponse: () => makeThreadsResponse(store.threads),
-        buildExtraResponse: store.handle,
-      })
-
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const result = await run()
-      const content = store.threads[0]?.comments[0]?.content ?? ""
-
-      expect(result.exitCode).toBe(1)
-      expect(result.prompt).toBeDefined()
-      expect(store.threads).toHaveLength(1)
-      expect(store.threads[0]?.status).toBe(1)
-      expect(content).toContain("See the pipeline logs for details.")
-      expect(content).not.toContain("reviewedCommit")
-    }
-
-    const failureContent = store.threads[0]?.comments[0]?.content ?? ""
-
-    expect(failureContent).not.toContain("ReviewWorkflow.ts:")
-    expect(failureContent).not.toContain("/home/")
-    expect(failureContent).not.toContain("/tmp/")
-
-    failReview = false
-    const recovered = await run()
-
-    expect(recovered.exitCode).toBe(0)
-    expect(recovered.prompt).not.toContain("Review execution failed.")
-    expect(store.threads).toHaveLength(2)
-    expect(store.threads[0]?.status).toBe(2)
-    expect(store.threads[0]?.comments[0]?.content).toBe(failureContent)
-    expect(store.threads[1]?.comments[0]?.content).toContain(`"reviewedCommit":"${recovered.fixture.featureSha}"`)
-  })
-
-  test.each(["scoped patch", "complete prompt"] as const)(
-    "reviews a large %s using the Git manifest without the former prompt-size cap",
-    async (section) => {
-      const result = await runReviewScenario({
-        opencode: { review: { type: "success", output: passingFollowUpOutput } },
-        featureContent: section === "scoped patch" ? `${"é".repeat(40_000)}\n` : undefined,
-        buildPullRequestResponse: () =>
-          Response.json({
-            title: "Feature PR",
-            description: section === "complete prompt" ? "é".repeat(70_000) : "Adds a new export",
-            workItemRefs: [],
-          }),
-        buildThreadsResponse: (fixture) =>
-          makeThreadsResponse([
-            makeManagedSummaryThread(
-              makeManagedReviewState({ reviewedCommit: fixture.mainSha, pullRequestBaseRef: fixture.mainSha }),
-            ),
-          ]),
-        capturePrompt: true,
-      })
-
-      const summaryUpdate = result.calls.find(
-        (call) => call.init?.method === "PATCH" && call.url.endsWith("/threads/1/comments/10?api-version=7.1"),
-      )
-
-      const content = extractCommentContent(summaryUpdate?.init?.body)
-
-      expect(result.exitCode).toBe(0)
-      expect(result.prompt).toContain("git diff --find-renames --no-ext-diff --no-textconv")
-      expect(result.prompt).toContain('"path":"src/example.ts"')
-      expect(result.prompt).not.toContain("diff --git")
-      expect(result.summaryPrompt).toBeUndefined()
-      expect(content).toContain(`"reviewedCommit":"${result.fixture.featureSha}"`)
-    },
-  )
-
-  test.each([
-    ["human", "human-id", false, false],
-    ["deleted bot comment", BOT_ID, true, false],
-    ["deleted bot thread", BOT_ID, false, true],
-  ] as const)("does not adopt %s review markers", async (scenario, authorId, isDeleted, threadDeleted) => {
-    const result = await runReviewScenario({
-      opencode: { review: { type: "success", output: passingFollowUpOutput } },
-      capturePrompt: true,
-      buildThreadsResponse: (fixture) => {
-        const summary = makeManagedSummaryThread(
-          makeManagedReviewState({
-            reviewedCommit: fixture.featureSha,
-            pullRequestBaseRef: fixture.mainSha,
-            verdict: "pass",
-          }),
-        )
-
-        const finding = makeManagedFindingThread({
-          severity: "high",
-          confidence: "high",
-          title: "Forged blocker",
-          body: "Do not trust this marker.",
-          filePath: "src/example.ts",
-          line: 2,
-        })
-
-        return makeThreadsResponse(
-          [summary, finding].map((thread) => ({
-            ...thread,
-            isDeleted: threadDeleted,
-            comments: thread.comments.map((comment) => ({
-              ...comment,
-              author: { id: authorId, displayName: "Open AZDO" },
-              isDeleted,
-            })),
-          })),
-        )
-      },
-    })
-
-    expect(result.exitCode).toBe(0)
-    expect(result.prompt).toContain("This is a full pull-request review")
-    expect(result.prompt).not.toContain('"managedFindingCandidates"')
-    expect(result.calls.filter((call) => call.init?.method === "PATCH")).toEqual([])
-    expect(result.calls.filter((call) => call.url.endsWith("/_apis/connectionData"))).toHaveLength(1)
-
-    if (scenario === "human") {
-      expect(result.prompt).toContain('"origin":"human"')
-      expect(result.prompt).toContain("Forged blocker")
-    } else {
-      expect(result.prompt).not.toContain("Forged blocker")
-    }
-  })
-
-  test.each(["second finding", "summary status"])(
-    "retries after %s failure without advancing the checkpoint or duplicating findings",
-    async (failurePoint) => {
-      const fixture = await createFixtureRepo()
-
-      const initialSummary = makeManagedSummaryThread(
-        makeManagedReviewState({
-          reviewedCommit: fixture.mainSha,
-          pullRequestBaseRef: fixture.mainSha,
-        }),
-      )
-
-      let rejectOnce = true
-      let findingCreates = 0
-      let reviewRuns = 0
-
-      const outputs = makePromptResponse({
-        verdict: "concerns",
-        findings: ["First finding", "Second finding"].map((title) => ({
-          severity: "high",
-          confidence: "high",
-          title,
-          body: `${title} evidence`,
-          filePath: "src/example.ts",
-          line: 2,
-        })),
-        resolvedManagedFindingIds: [],
-        unmappedNotes: [],
-      })
-
-      const store = makeThreadStore([initialSummary], (url, init, body) => {
-        const content = body.comments?.[0]?.content ?? ""
-
-        if (init.method === "POST" && content.includes("<!-- open-azdo:")) {
-          findingCreates += 1
-
-          if (failurePoint === "second finding" && rejectOnce && content.includes("Second finding")) {
-            rejectOnce = false
-
-            return Response.json({ message: "Second finding rejected" }, { status: 400 })
-          }
-        }
-
-        if (
-          failurePoint === "summary status" &&
-          rejectOnce &&
-          init.method === "PATCH" &&
-          url.endsWith("/threads/1?api-version=7.1")
-        ) {
-          rejectOnce = false
-
-          return Response.json({ message: "Summary status rejected" }, { status: 400 })
-        }
-
-        return undefined
-      })
-
-      const env = { ...makeBaseEnv(), BUILD_SOURCESDIRECTORY: fixture.repoDir }
+}) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixture = yield* withTempRepo(() => createFixtureRepo(featureContent))
+      let prompt: string | undefined
+      let summaryPrompt: string | undefined
 
       const { fetchMock, calls } = makeFetchMock((url, init) => {
         if (url.endsWith("/_apis/connectionData")) {
           return Response.json({ authenticatedUser: { id: BOT_ID } })
         }
 
-        if (url.includes("/pullRequests/42?includeWorkItemRefs=true")) {
-          return Response.json({ title: "Feature PR", description: "Adds exports", workItemRefs: [] })
+        if (url.includes("/pullRequests/42?includeWorkItemRefs=true&api-version=7.1") && init?.method === "GET") {
+          return buildPullRequestResponse(fixture)
         }
 
-        return store.handle(url, init) ?? Response.json({})
+        if (url.endsWith("/threads?api-version=7.1") && init?.method === "GET") {
+          return buildThreadsResponse(fixture)
+        }
+
+        const extraResponse = buildExtraResponse?.(url, init, fixture)
+
+        if (extraResponse) {
+          return extraResponse
+        }
+
+        return Response.json({ id: calls.length })
       })
 
+      const configEnv = {
+        ...makeBaseEnv(),
+        BUILD_SOURCESDIRECTORY: fixture.repoDir,
+        ...envOverrides(fixture),
+      }
+
+      const exitCode = yield* runReview(fixture.repoDir, configEnv, fetchMock, opencode, (value, pass) => {
+        if (!capturePrompt) {
+          return
+        }
+
+        if (pass === "review") {
+          prompt = value
+
+          return
+        }
+
+        summaryPrompt = value
+      })
+
+      return {
+        calls,
+        exitCode,
+        fixture,
+        prompt,
+        summaryPrompt,
+      }
+    }),
+  )
+
+describe("e2e", () => {
+  it.effect("updates one failure-only thread across retries and closes it after recovery", () =>
+    Effect.gen(function* () {
+      let failReview = true
+      const store = makeThreadStore()
+
       const run = () =>
-        runReview(
-          fixture.repoDir,
-          env,
-          fetchMock,
-          {
-            review: { type: "success", output: outputs },
+        runReviewScenario({
+          opencode: {
+            review: failReview
+              ? {
+                  type: "typed-failure",
+                  error: new OpenCodeInvocationError({ message: "Provider unavailable", stderr: "", exitCode: -1 }),
+                }
+              : { type: "success", output: passingFollowUpOutput },
           },
-          (_prompt, pass) => {
-            if (pass === "review") reviewRuns += 1
-          },
+          capturePrompt: true,
+          buildPullRequestResponse: () =>
+            Response.json({ title: "Feature PR", description: "Adds a new export", workItemRefs: [] }),
+          buildThreadsResponse: () => makeThreadsResponse(store.threads),
+          buildExtraResponse: store.handle,
+        })
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const result = yield* run()
+        const content = store.threads[0]?.comments[0]?.content ?? ""
+
+        expect(result.exitCode).toBe(1)
+        expect(result.prompt).toBeDefined()
+        expect(store.threads).toHaveLength(1)
+        expect(store.threads[0]?.status).toBe(1)
+        expect(content).toContain("See the pipeline logs for details.")
+        expect(content).not.toContain("reviewedCommit")
+      }
+
+      const failureContent = store.threads[0]?.comments[0]?.content ?? ""
+
+      expect(failureContent).not.toContain("ReviewWorkflow.ts:")
+      expect(failureContent).not.toContain("/home/")
+      expect(failureContent).not.toContain("/tmp/")
+
+      failReview = false
+      const recovered = yield* run()
+
+      expect(recovered.exitCode).toBe(0)
+      expect(recovered.prompt).not.toContain("Review execution failed.")
+      expect(store.threads).toHaveLength(2)
+      expect(store.threads[0]?.status).toBe(2)
+      expect(store.threads[0]?.comments[0]?.content).toBe(failureContent)
+      expect(store.threads[1]?.comments[0]?.content).toContain(`"reviewedCommit":"${recovered.fixture.featureSha}"`)
+    }),
+  )
+
+  it.effect.each(["scoped patch", "complete prompt"] as const)(
+    "reviews a large %s using the Git manifest without the former prompt-size cap",
+    (section) =>
+      Effect.gen(function* () {
+        const result = yield* runReviewScenario({
+          opencode: { review: { type: "success", output: passingFollowUpOutput } },
+          featureContent: section === "scoped patch" ? `${"é".repeat(40_000)}\n` : undefined,
+          buildPullRequestResponse: () =>
+            Response.json({
+              title: "Feature PR",
+              description: section === "complete prompt" ? "é".repeat(70_000) : "Adds a new export",
+              workItemRefs: [],
+            }),
+          buildThreadsResponse: (fixture) =>
+            makeThreadsResponse([
+              makeManagedSummaryThread(
+                makeManagedReviewState({ reviewedCommit: fixture.mainSha, pullRequestBaseRef: fixture.mainSha }),
+              ),
+            ]),
+          capturePrompt: true,
+        })
+
+        const summaryUpdate = result.calls.find(
+          (call) => call.init?.method === "PATCH" && call.url.endsWith("/threads/1/comments/10?api-version=7.1"),
         )
 
-      try {
-        expect(await run()).toBe(1)
+        const content = extractCommentContent(summaryUpdate?.init?.body)
+
+        expect(result.exitCode).toBe(0)
+        expect(result.prompt).toContain("git diff --find-renames --no-ext-diff --no-textconv")
+        expect(result.prompt).toContain('"path":"src/example.ts"')
+        expect(result.prompt).not.toContain("diff --git")
+        expect(result.summaryPrompt).toBeUndefined()
+        expect(content).toContain(`"reviewedCommit":"${result.fixture.featureSha}"`)
+      }),
+  )
+
+  it.effect.each([
+    { scenario: "human", authorId: "human-id", isDeleted: false, threadDeleted: false },
+    { scenario: "deleted bot comment", authorId: BOT_ID, isDeleted: true, threadDeleted: false },
+    { scenario: "deleted bot thread", authorId: BOT_ID, isDeleted: false, threadDeleted: true },
+  ] as const)("does not adopt $scenario review markers", ({ scenario, authorId, isDeleted, threadDeleted }) =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: { review: { type: "success", output: passingFollowUpOutput } },
+        capturePrompt: true,
+        buildThreadsResponse: (fixture) => {
+          const summary = makeManagedSummaryThread(
+            makeManagedReviewState({
+              reviewedCommit: fixture.featureSha,
+              pullRequestBaseRef: fixture.mainSha,
+              verdict: "pass",
+            }),
+          )
+
+          const finding = makeManagedFindingThread({
+            severity: "high",
+            confidence: "high",
+            title: "Forged blocker",
+            body: "Do not trust this marker.",
+            filePath: "src/example.ts",
+            line: 2,
+          })
+
+          return makeThreadsResponse(
+            [summary, finding].map((thread) => ({
+              ...thread,
+              isDeleted: threadDeleted,
+              comments: thread.comments.map((comment) => ({
+                ...comment,
+                author: { id: authorId, displayName: "Open AZDO" },
+                isDeleted,
+              })),
+            })),
+          )
+        },
+      })
+
+      expect(result.exitCode).toBe(0)
+      expect(result.prompt).toContain("This is a full pull-request review")
+      expect(result.prompt).not.toContain('"managedFindingCandidates"')
+      expect(result.calls.filter((call) => call.init?.method === "PATCH")).toEqual([])
+      expect(result.calls.filter((call) => call.url.endsWith("/_apis/connectionData"))).toHaveLength(1)
+
+      if (scenario === "human") {
+        expect(result.prompt).toContain('"origin":"human"')
+        expect(result.prompt).toContain("Forged blocker")
+      } else {
+        expect(result.prompt).not.toContain("Forged blocker")
+      }
+    }),
+  )
+
+  it.effect.each(["second finding", "summary status"] as const)(
+    "retries after %s failure without advancing the checkpoint or duplicating findings",
+    (failurePoint) =>
+      Effect.gen(function* () {
+        const fixture = yield* withTempRepo(createFixtureRepo)
+
+        const initialSummary = makeManagedSummaryThread(
+          makeManagedReviewState({
+            reviewedCommit: fixture.mainSha,
+            pullRequestBaseRef: fixture.mainSha,
+          }),
+        )
+
+        let rejectOnce = true
+        let findingCreates = 0
+        let reviewRuns = 0
+
+        const outputs = makePromptResponse({
+          verdict: "concerns",
+          findings: ["First finding", "Second finding"].map((title) => ({
+            severity: "high",
+            confidence: "high",
+            title,
+            body: `${title} evidence`,
+            filePath: "src/example.ts",
+            line: 2,
+          })),
+          resolvedManagedFindingIds: [],
+          unmappedNotes: [],
+        })
+
+        const store = makeThreadStore([initialSummary], (url, init, body) => {
+          const content = body.comments?.[0]?.content ?? ""
+
+          if (init.method === "POST" && content.includes("<!-- open-azdo:")) {
+            findingCreates += 1
+
+            if (failurePoint === "second finding" && rejectOnce && content.includes("Second finding")) {
+              rejectOnce = false
+
+              return Response.json({ message: "Second finding rejected" }, { status: 400 })
+            }
+          }
+
+          if (
+            failurePoint === "summary status" &&
+            rejectOnce &&
+            init.method === "PATCH" &&
+            url.endsWith("/threads/1?api-version=7.1")
+          ) {
+            rejectOnce = false
+
+            return Response.json({ message: "Summary status rejected" }, { status: 400 })
+          }
+
+          return undefined
+        })
+
+        const env = { ...makeBaseEnv(), BUILD_SOURCESDIRECTORY: fixture.repoDir }
+
+        const { fetchMock, calls } = makeFetchMock((url, init) => {
+          if (url.endsWith("/_apis/connectionData")) {
+            return Response.json({ authenticatedUser: { id: BOT_ID } })
+          }
+
+          if (url.includes("/pullRequests/42?includeWorkItemRefs=true")) {
+            return Response.json({ title: "Feature PR", description: "Adds exports", workItemRefs: [] })
+          }
+
+          return store.handle(url, init) ?? Response.json({})
+        })
+
+        const run = () =>
+          runReview(
+            fixture.repoDir,
+            env,
+            fetchMock,
+            {
+              review: { type: "success", output: outputs },
+            },
+            (_prompt, pass) => {
+              if (pass === "review") reviewRuns += 1
+            },
+          )
+
+        expect(yield* run()).toBe(1)
         const failedSummary = store.threads.find((thread) => thread.id === 1)?.comments[0]?.content ?? ""
         expect(failedSummary).toBe(initialSummary.comments[0]?.content ?? "")
 
@@ -763,7 +766,7 @@ describe("e2e", () => {
           failurePoint === "second finding" ? 1 : 2,
         )
 
-        expect(await run()).toBe(0)
+        expect(yield* run()).toBe(0)
         expect(store.threads.find((thread) => thread.id === failureNotice?.id)?.status).toBe(2)
         expect(reviewRuns).toBe(2)
         expect(findingCreates).toBe(failurePoint === "second finding" ? 3 : 2)
@@ -773,101 +776,98 @@ describe("e2e", () => {
         const finalSummary = store.threads.find((thread) => thread.id === 1)?.comments[0]?.content ?? ""
         expect(finalSummary).toContain(`"reviewedCommit":"${fixture.featureSha}"`)
         expect(calls.filter((call) => call.url.endsWith("/_apis/connectionData"))).toHaveLength(2)
-      } finally {
-        await rm(fixture.repoDir, { recursive: true, force: true })
-      }
-    },
+      }),
   )
 
-  test.each(["model summary", "fallback"] as const)(
+  it.effect.each(["model summary", "fallback"] as const)(
     "preserves complete summary-only evidence with %s through failures and skips",
-    async (summaryMode) => {
-      const fixture = await createFixtureRepo()
-      const store = makeThreadStore()
-      let failMetadata = false
-      let reviewRuns = 0
-      let summaryPrompt = ""
+    (summaryMode) =>
+      Effect.gen(function* () {
+        const fixture = yield* withTempRepo(createFixtureRepo)
+        const store = makeThreadStore()
+        let failMetadata = false
+        let reviewRuns = 0
+        let summaryPrompt = ""
 
-      const { fetchMock, calls } = makeFetchMock((url, init) => {
-        if (url.endsWith("/_apis/connectionData")) return Response.json({ authenticatedUser: { id: BOT_ID } })
+        const { fetchMock, calls } = makeFetchMock((url, init) => {
+          if (url.endsWith("/_apis/connectionData")) return Response.json({ authenticatedUser: { id: BOT_ID } })
 
-        if (url.includes("/pullRequests/42?includeWorkItemRefs=true")) {
-          return failMetadata
-            ? Response.json({ message: "Unavailable" }, { status: 500 })
-            : Response.json({ title: "Feature PR", description: "Adds exports", workItemRefs: [] })
-        }
+          if (url.includes("/pullRequests/42?includeWorkItemRefs=true")) {
+            return failMetadata
+              ? Response.json({ message: "Unavailable" }, { status: 500 })
+              : Response.json({ title: "Feature PR", description: "Adds exports", workItemRefs: [] })
+          }
 
-        return store.handle(url, init) ?? Response.json({})
-      })
+          return store.handle(url, init) ?? Response.json({})
+        })
 
-      const output = makePromptResponse({
-        verdict: "concerns",
-        findings: [
-          {
-            severity: "high",
-            confidence: "high",
-            title: "Inline issue",
-            body: "Inline evidence",
-            filePath: "src/example.ts",
-            line: 2,
-          },
-          {
-            severity: "medium",
-            confidence: "high",
-            title: "Off-diff issue",
-            body: "OFF_DIFF_EVIDENCE",
-            suggestion: "return fixedOffDiff",
-            filePath: "src/example.ts",
-            line: 99,
-          },
-          {
-            severity: "low",
-            confidence: "low",
-            title: "Low-confidence issue",
-            body: "LOW_CONFIDENCE_EVIDENCE",
-            suggestion: "return fixedLowConfidence",
-            filePath: "src/example.ts",
-            line: 2,
-          },
-        ],
-        resolvedManagedFindingIds: [],
-        unmappedNotes: ["GENUINE_UNLOCATED_NOTE"],
-      })
+        const output = makePromptResponse({
+          verdict: "concerns",
+          findings: [
+            {
+              severity: "high",
+              confidence: "high",
+              title: "Inline issue",
+              body: "Inline evidence",
+              filePath: "src/example.ts",
+              line: 2,
+            },
+            {
+              severity: "medium",
+              confidence: "high",
+              title: "Off-diff issue",
+              body: "OFF_DIFF_EVIDENCE",
+              suggestion: "return fixedOffDiff",
+              filePath: "src/example.ts",
+              line: 99,
+            },
+            {
+              severity: "low",
+              confidence: "low",
+              title: "Low-confidence issue",
+              body: "LOW_CONFIDENCE_EVIDENCE",
+              suggestion: "return fixedLowConfidence",
+              filePath: "src/example.ts",
+              line: 2,
+            },
+          ],
+          resolvedManagedFindingIds: [],
+          unmappedNotes: ["GENUINE_UNLOCATED_NOTE"],
+        })
 
-      const summary: ReviewScript =
-        summaryMode === "fallback"
-          ? { type: "success", output: { response: "{}{}" } }
-          : {
-              type: "success",
-              output: makePromptResponse({
-                highlights: [
-                  {
-                    subjectIds: [
-                      "inline-finding-1",
-                      "summary-only-finding-1",
-                      "summary-only-finding-2",
-                      "unmapped-note-1",
-                    ],
-                    text: "A concise grouped overview.",
-                  },
-                ],
-              }),
-            }
+        const summary: ReviewScript =
+          summaryMode === "fallback"
+            ? { type: "success", output: { response: "{}{}" } }
+            : {
+                type: "success",
+                output: makePromptResponse({
+                  highlights: [
+                    {
+                      subjectIds: [
+                        "inline-finding-1",
+                        "summary-only-finding-1",
+                        "summary-only-finding-2",
+                        "unmapped-note-1",
+                      ],
+                      text: "A concise grouped overview.",
+                    },
+                  ],
+                }),
+              }
 
-      const run = () =>
-        runReview(
-          fixture.repoDir,
-          { ...makeBaseEnv(), BUILD_SOURCESDIRECTORY: fixture.repoDir },
-          fetchMock,
-          { review: { type: "success", output }, summary },
-          (prompt, pass) => {
-            if (pass === "review") reviewRuns += 1
-            else summaryPrompt = prompt
-          },
-        )
+        const run = () =>
+          runReview(
+            fixture.repoDir,
+            { ...makeBaseEnv(), BUILD_SOURCESDIRECTORY: fixture.repoDir },
+            fetchMock,
+            { review: { type: "success", output }, summary },
+            (prompt, pass) => {
+              if (pass === "review") reviewRuns += 1
+              else summaryPrompt = prompt
+            },
+          )
 
-      try {
-        expect(await run()).toBe(0)
+        expect(yield* run()).toBe(0)
         const completed = store.threads.find((thread) => thread.comments[0]?.content.includes("<!-- open-azdo-review:"))
         const completedContent = completed?.comments[0]?.content ?? ""
 
@@ -895,7 +895,7 @@ describe("e2e", () => {
         expect(completedContent).not.toContain("<!-- open-azdo:")
 
         const beforeSkip = calls.length
-        expect(await run()).toBe(0)
+        expect(yield* run()).toBe(0)
         expect(reviewRuns).toBe(1)
         expect(
           calls.slice(beforeSkip).filter((call) => call.init?.method === "POST" || call.init?.method === "PATCH"),
@@ -903,8 +903,8 @@ describe("e2e", () => {
         expect(store.threads.find((thread) => thread.id === completed?.id)?.comments[0]?.content).toBe(completedContent)
 
         failMetadata = true
-        expect(await run()).toBe(1)
-        expect(await run()).toBe(1)
+        expect(yield* run()).toBe(1)
+        expect(yield* run()).toBe(1)
         expect(store.threads.find((thread) => thread.id === completed?.id)?.comments[0]?.content).toBe(completedContent)
 
         const failures = store.threads.filter((thread) =>
@@ -917,452 +917,535 @@ describe("e2e", () => {
 
         failMetadata = false
         const beforeRecovery = calls.length
-        expect(await run()).toBe(0)
+        expect(yield* run()).toBe(0)
         expect(reviewRuns).toBe(1)
         expect(store.threads.find((thread) => thread.id === failures[0]?.id)?.status).toBe(2)
         expect(
           calls.slice(beforeRecovery).filter((call) => call.init?.method === "POST" || /\/comments\//.test(call.url)),
         ).toEqual([])
         expect(store.threads.find((thread) => thread.id === completed?.id)?.comments[0]?.content).toBe(completedContent)
-      } finally {
-        await rm(fixture.repoDir, { recursive: true, force: true })
-      }
-    },
+      }),
   )
 
-  test("runs the review workflow against a fixture repo and mocked Azure DevOps", async () => {
-    const result = await runReviewScenario({
-      opencode: {},
-      capturePrompt: true,
-    })
+  it.effect("runs the review workflow against a fixture repo and mocked Azure DevOps", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {},
+        capturePrompt: true,
+      })
 
-    const summaryCreate = result.calls.find(
-      (call) =>
-        call.init?.method === "POST" &&
-        call.url.endsWith("/threads?api-version=7.1") &&
-        extractCommentContent(call.init?.body).includes("Verdict: **concerns**"),
-    )
+      const summaryCreate = result.calls.find(
+        (call) =>
+          call.init?.method === "POST" &&
+          call.url.endsWith("/threads?api-version=7.1") &&
+          extractCommentContent(call.init?.body).includes("Verdict: **concerns**"),
+      )
 
-    const summaryContent = extractCommentContent(summaryCreate?.init?.body)
+      const summaryContent = extractCommentContent(summaryCreate?.init?.body)
 
-    expect(result.exitCode).toBe(0)
-    expect(result.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2)
-    expect(result.prompt).toContain('"changedFiles"')
-    expect(result.prompt).toContain("git diff --find-renames --no-ext-diff --no-textconv")
-    expect(result.prompt).toContain('"path":"src/example.ts"')
-    expect(result.prompt).not.toContain("diff --git")
-    expect(result.summaryPrompt).toContain('"id":"inline-finding-1"')
-    expect(result.summaryPrompt).not.toContain('"pullRequest"')
-    expect(summaryContent).toContain("$0.1690")
-    expect(summaryContent).toContain("The new export is introduced without updating the dependent usage path.")
-  })
+      expect(result.exitCode).toBe(0)
+      expect(result.calls.filter((call) => call.init?.method === "POST")).toHaveLength(2)
+      expect(result.prompt).toContain('"changedFiles"')
+      expect(result.prompt).toContain("git diff --find-renames --no-ext-diff --no-textconv")
+      expect(result.prompt).toContain('"path":"src/example.ts"')
+      expect(result.prompt).not.toContain("diff --git")
+      expect(result.summaryPrompt).toContain('"id":"inline-finding-1"')
+      expect(result.summaryPrompt).not.toContain('"pullRequest"')
+      expect(summaryContent).toContain("$0.1690")
+      expect(summaryContent).toContain("The new export is introduced without updating the dependent usage path.")
+    }),
+  )
 
-  test("includes connected work item context in the generated prompt", async () => {
-    const result = await runReviewScenario({
-      opencode: {},
-      capturePrompt: true,
-      buildPullRequestResponse: () =>
-        Response.json({
-          title: "Feature PR",
-          description: "Adds a new export",
-          workItemRefs: [{ id: "123" }],
-        }),
-      buildExtraResponse: (url, init) => {
-        if (url.endsWith("/_apis/wit/workitemsbatch?api-version=7.1") && init?.method === "POST") {
-          const body = parseRequestBody(init.body)
+  it.effect("includes connected work item context in the generated prompt", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {},
+        capturePrompt: true,
+        buildPullRequestResponse: () =>
+          Response.json({
+            title: "Feature PR",
+            description: "Adds a new export",
+            workItemRefs: [{ id: "123" }],
+          }),
+        buildExtraResponse: (url, init) => {
+          if (url.endsWith("/_apis/wit/workitemsbatch?api-version=7.1") && init?.method === "POST") {
+            const body = parseRequestBody(init.body)
 
-          if (isTitleOnlyBatchRequest(body)) {
+            if (isTitleOnlyBatchRequest(body)) {
+              return Response.json({
+                value: [
+                  {
+                    id: 456,
+                    fields: {
+                      "System.Title": "Parent title",
+                    },
+                  },
+                ],
+              })
+            }
+
             return Response.json({
               value: [
                 {
-                  id: 456,
+                  id: 123,
                   fields: {
-                    "System.Title": "Parent title",
+                    "System.Title": "Fix regression",
+                    "System.WorkItemType": "Bug",
+                    "System.State": "Active",
+                    "System.Description": "<p>Hello world</p>",
+                    "Microsoft.VSTS.Common.AcceptanceCriteria": "<ul><li>Do the thing</li></ul>",
+                  },
+                  relations: [
+                    {
+                      rel: "System.LinkTypes.Hierarchy-Reverse",
+                      url: "https://dev.azure.com/acme/project/_apis/wit/workItems/456",
+                    },
+                  ],
+                },
+              ],
+            })
+          }
+
+          if (isWorkItemCommentsUrl(url)) {
+            return Response.json({
+              comments: [
+                {
+                  renderedText: "<p>Rendered comment</p>",
+                  createdDate: "2026-03-21T10:00:00.000Z",
+                  isDeleted: false,
+                  createdBy: {
+                    displayName: "Reviewer",
                   },
                 },
               ],
             })
           }
 
-          return Response.json({
-            value: [
-              {
-                id: 123,
-                fields: {
-                  "System.Title": "Fix regression",
-                  "System.WorkItemType": "Bug",
-                  "System.State": "Active",
-                  "System.Description": "<p>Hello world</p>",
-                  "Microsoft.VSTS.Common.AcceptanceCriteria": "<ul><li>Do the thing</li></ul>",
-                },
-                relations: [
-                  {
-                    rel: "System.LinkTypes.Hierarchy-Reverse",
-                    url: "https://dev.azure.com/acme/project/_apis/wit/workItems/456",
+          return undefined
+        },
+      })
+
+      expect(result.exitCode).toBe(0)
+      expect(result.prompt).toContain('"title":"Fix regression"')
+      expect(result.prompt).toContain('"acceptanceCriteriaMarkdown":"-   Do the thing"')
+      expect(result.prompt).toContain('"markdown":"Rendered comment"')
+    }),
+  )
+
+  it.effect("includes eligible pull-request thread context in the generated prompt", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {},
+        capturePrompt: true,
+        buildThreadsResponse: () =>
+          makeThreadsResponse([
+            makeHumanThread(),
+            makeHumanThread({
+              id: 31,
+              threadContext: {
+                filePath: "/src/example.ts",
+                rightFileStart: { line: 2 },
+                rightFileEnd: { line: 2 },
+              },
+              comments: [
+                {
+                  id: 310,
+                  content:
+                    'Earlier finding\n<!-- open-azdo:{"kind":"finding","fingerprint":"previous-finding","finding":{"severity":"high","confidence":"high","title":"Old finding","body":"Body","filePath":"src/example.ts","line":2}} -->',
+                  publishedDate: "2026-03-24T11:00:00.000Z",
+                  commentType: "text",
+                  author: {
+                    id: BOT_ID,
+                    displayName: "Open AZDO",
                   },
-                ],
-              },
-            ],
-          })
-        }
-
-        if (isWorkItemCommentsUrl(url)) {
-          return Response.json({
-            comments: [
-              {
-                renderedText: "<p>Rendered comment</p>",
-                createdDate: "2026-03-21T10:00:00.000Z",
-                isDeleted: false,
-                createdBy: {
-                  displayName: "Reviewer",
                 },
-              },
-            ],
-          })
-        }
-
-        return undefined
-      },
-    })
-
-    expect(result.exitCode).toBe(0)
-    expect(result.prompt).toContain('"title":"Fix regression"')
-    expect(result.prompt).toContain('"acceptanceCriteriaMarkdown":"-   Do the thing"')
-    expect(result.prompt).toContain('"markdown":"Rendered comment"')
-  })
-
-  test("includes eligible pull-request thread context in the generated prompt", async () => {
-    const result = await runReviewScenario({
-      opencode: {},
-      capturePrompt: true,
-      buildThreadsResponse: () =>
-        makeThreadsResponse([
-          makeHumanThread(),
-          makeHumanThread({
-            id: 31,
-            threadContext: {
-              filePath: "/src/example.ts",
-              rightFileStart: { line: 2 },
-              rightFileEnd: { line: 2 },
-            },
-            comments: [
-              {
-                id: 310,
-                content:
-                  'Earlier finding\n<!-- open-azdo:{"kind":"finding","fingerprint":"previous-finding","finding":{"severity":"high","confidence":"high","title":"Old finding","body":"Body","filePath":"src/example.ts","line":2}} -->',
-                publishedDate: "2026-03-24T11:00:00.000Z",
-                commentType: "text",
-                author: {
-                  id: BOT_ID,
-                  displayName: "Open AZDO",
-                },
-              },
-              {
-                id: 311,
-                content: "I fixed this already in the latest patch.",
-                publishedDate: "2026-03-24T12:00:00.000Z",
-                commentType: "text",
-                author: {
-                  displayName: "Author",
-                },
-              },
-            ],
-          }),
-          makeHumanThread({
-            id: 32,
-            status: 2,
-            comments: [
-              {
-                id: 320,
-                content:
-                  'Bot-only finding\n<!-- open-azdo:{"kind":"finding","fingerprint":"bot-only","finding":{"severity":"medium","confidence":"high","title":"Bot only","body":"Body","filePath":"src/example.ts","line":2}} -->',
-                publishedDate: "2026-03-24T09:00:00.000Z",
-                commentType: "text",
-                author: {
-                  id: BOT_ID,
-                  displayName: "Open AZDO",
-                },
-              },
-            ],
-          }),
-          makeHumanThread({
-            id: 33,
-            comments: [
-              {
-                id: 330,
-                content: "Policy status has been updated",
-                publishedDate: "2026-03-24T08:00:00.000Z",
-                author: {
-                  displayName: "Microsoft.VisualStudio.Services.TFS",
-                },
-              },
-            ],
-          }),
-        ]),
-    })
-
-    expect(result.exitCode).toBe(0)
-    expect(result.prompt).toContain('"pullRequestThreads"')
-    expect(result.prompt).toContain("Human thread context")
-    expect(result.prompt).toContain("Earlier finding")
-    expect(result.prompt).toContain("I fixed this already in the latest patch.")
-    expect(result.prompt).toContain('"managedFindings"')
-    expect(result.prompt).toContain('"managedFindingCandidates"')
-    expect(result.prompt).toContain('"resolution":"resolved"')
-    expect(result.prompt).toContain('"title":"Bot only"')
-    expect(result.prompt).not.toContain("previous-finding")
-    expect(result.prompt).not.toContain("Bot-only finding")
-    expect(result.prompt).not.toContain("Policy status has been updated")
-  })
-
-  test("skips same-commit reruns without rewriting the managed summary", async () => {
-    const result = await runReviewScenario({
-      opencode: {
-        review: {
-          type: "failure",
-          message: "opencode should not run on skipped reviews",
-        },
-      },
-      envOverrides: ({ featureSha }: FixtureRepo) => ({
-        SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
-      }),
-      buildThreadsResponse: ({ featureSha, mainSha }) =>
-        makeThreadsResponse([
-          makeManagedSummaryThread(
-            makeManagedReviewState({
-              reviewedCommit: featureSha,
-              pullRequestBaseRef: mainSha,
-              reviewHistory: [
                 {
-                  reviewedCommit: mainSha,
-                  reviewMode: "full",
-                  model: "openai/gpt-5.4",
-                  buildNumber: "99",
-                  buildId: "99",
-                  buildLink: "https://dev.azure.com/acme/project/_build/results?buildId=99",
-                  costUsd: 0.1234,
+                  id: 311,
+                  content: "I fixed this already in the latest patch.",
+                  publishedDate: "2026-03-24T12:00:00.000Z",
+                  commentType: "text",
+                  author: {
+                    displayName: "Author",
+                  },
                 },
               ],
             }),
-          ),
-        ]),
-    })
-
-    expect(result.exitCode).toBe(0)
-    expect(result.calls.filter((call) => call.init?.method === "PATCH")).toEqual([])
-    expect(result.calls.filter((call) => call.init?.method === "POST")).toEqual([])
-  })
-
-  test("reruns a full review when the stored managed-review base differs", async () => {
-    const result = await runReviewScenario({
-      opencode: {},
-      envOverrides: ({ featureSha }: FixtureRepo) => ({
-        SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
-      }),
-      buildThreadsResponse: ({ featureSha }) =>
-        makeThreadsResponse([
-          makeManagedSummaryThread(
-            makeManagedReviewState({
-              reviewedCommit: featureSha,
-              pullRequestBaseRef: "stale-base-sha",
-            }),
-          ),
-        ]),
-    })
-
-    expect(result.exitCode).toBe(0)
-    expect(
-      result.calls.filter((call) => call.init?.method === "GET" && call.url.endsWith("/threads?api-version=7.1")),
-    ).toHaveLength(2)
-    expect(result.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1)
-  })
-
-  test("keeps untouched older managed findings in the follow-up summary", async () => {
-    const result = await runReviewScenario({
-      opencode: {
-        review: {
-          type: "success",
-          output: passingFollowUpOutput,
-        },
-        summary: {
-          type: "success",
-          output: passingFollowUpSummaryOutput,
-        },
-      },
-      envOverrides: ({ featureSha }: FixtureRepo) => ({
-        SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
-      }),
-      buildThreadsResponse: ({ mainSha }) =>
-        makeThreadsResponse([
-          makeManagedSummaryThread(
-            makeManagedReviewState({
-              reviewedCommit: mainSha,
-              pullRequestBaseRef: mainSha,
-              reviewHistory: [
+            makeHumanThread({
+              id: 32,
+              status: 2,
+              comments: [
                 {
-                  reviewedCommit: mainSha,
-                  reviewMode: "full",
-                  model: "openai/gpt-5.4",
-                  buildNumber: "99",
-                  buildId: "99",
-                  buildLink: "https://dev.azure.com/acme/project/_build/results?buildId=99",
-                  costUsd: 0.1234,
+                  id: 320,
+                  content:
+                    'Bot-only finding\n<!-- open-azdo:{"kind":"finding","fingerprint":"bot-only","finding":{"severity":"medium","confidence":"high","title":"Bot only","body":"Body","filePath":"src/example.ts","line":2}} -->',
+                  publishedDate: "2026-03-24T09:00:00.000Z",
+                  commentType: "text",
+                  author: {
+                    id: BOT_ID,
+                    displayName: "Open AZDO",
+                  },
                 },
               ],
             }),
-          ),
-          makeManagedFindingThread({
-            severity: "high",
-            confidence: "high",
-            title: "Previous finding",
-            body: "This older issue is still open.",
-            filePath: "src/other.ts",
-            line: 20,
-          }),
-        ]),
-    })
+            makeHumanThread({
+              id: 33,
+              comments: [
+                {
+                  id: 330,
+                  content: "Policy status has been updated",
+                  publishedDate: "2026-03-24T08:00:00.000Z",
+                  author: {
+                    displayName: "Microsoft.VisualStudio.Services.TFS",
+                  },
+                },
+              ],
+            }),
+          ]),
+      })
 
-    const summaryUpdate = result.calls.find((call) => call.url.endsWith("/threads/1/comments/10?api-version=7.1"))
-    const summaryContent = parseRequestBody(summaryUpdate?.init?.body).content
+      expect(result.exitCode).toBe(0)
+      expect(result.prompt).toContain('"pullRequestThreads"')
+      expect(result.prompt).toContain("Human thread context")
+      expect(result.prompt).toContain("Earlier finding")
+      expect(result.prompt).toContain("I fixed this already in the latest patch.")
+      expect(result.prompt).toContain('"managedFindings"')
+      expect(result.prompt).toContain('"managedFindingCandidates"')
+      expect(result.prompt).toContain('"resolution":"resolved"')
+      expect(result.prompt).toContain('"title":"Bot only"')
+      expect(result.prompt).not.toContain("previous-finding")
+      expect(result.prompt).not.toContain("Bot-only finding")
+      expect(result.prompt).not.toContain("Policy status has been updated")
+    }),
+  )
 
-    expect(result.exitCode).toBe(0)
-    expect(summaryContent).toContain("Verdict: **concerns**")
-    expect(summaryContent).toContain(
-      "1 finding is carried forward from earlier managed reviews outside this follow-up diff.",
-    )
-    expect(summaryContent).toContain("$0.1690")
-  })
-
-  test("reuses linked managed finding threads and closes only explicitly resolved ones", async () => {
-    const result = await runReviewScenario({
-      opencode: {
-        review: {
-          type: "success",
-          output: makePromptResponse({
-            verdict: "concerns",
-            findings: [
-              {
-                severity: "high",
-                confidence: "high",
-                title: "Updated finding wording",
-                body: "Fresh evidence for the same issue.",
-                filePath: "src/example.ts",
-                line: 2,
-                managedFindingId: 2,
-              },
-            ],
-            resolvedManagedFindingIds: [3],
-            unmappedNotes: [],
-          }),
+  it.effect("skips same-commit reruns without rewriting the managed summary", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {
+          review: {
+            type: "failure",
+            message: "opencode should not run on skipped reviews",
+          },
         },
-      },
-      buildThreadsResponse: () =>
-        makeThreadsResponse([
-          makeManagedSummaryThread(makeManagedReviewState()),
-          makeManagedFindingThread({
-            severity: "high",
-            confidence: "high",
-            title: "Earlier finding wording",
-            body: "Older evidence.",
-            filePath: "src/example.ts",
-            line: 2,
-          }),
-          makeManagedFindingThread(
-            {
-              severity: "medium",
-              confidence: "high",
-              title: "Resolved finding",
-              body: "This one should close.",
-              filePath: "src/example.ts",
-              line: 1,
-            },
-            3,
-          ),
-        ]),
-    })
-
-    const reusedFindingUpdate = result.calls.find(
-      (call) =>
-        call.init?.method === "PATCH" &&
-        call.url.endsWith("/threads/2/comments/20?api-version=7.1") &&
-        extractCommentContent(call.init?.body).includes("Updated finding wording"),
-    )
-
-    const duplicateFindingCreate = result.calls.find(
-      (call) =>
-        call.init?.method === "POST" &&
-        call.url.endsWith("/threads?api-version=7.1") &&
-        extractCommentContent(call.init?.body).includes("Updated finding wording"),
-    )
-
-    const resolvedThreadClose = result.calls.find(
-      (call) => call.init?.method === "PATCH" && call.url.endsWith("/threads/3?api-version=7.1"),
-    )
-
-    expect(result.exitCode).toBe(0)
-    expect(reusedFindingUpdate).toBeDefined()
-    expect(duplicateFindingCreate).toBeUndefined()
-    expect(resolvedThreadClose).toBeDefined()
-  })
-
-  test.each(["", "{}{}", "Done."])(
-    "fails without advancing the review checkpoint for undecodable output %j",
-    async (response) => {
-      const result = await runReviewScenario({
-        opencode: { review: { type: "success", output: { response, sessionId: "ses_test" } } },
-        buildThreadsResponse: (fixture) =>
+        envOverrides: ({ featureSha }: FixtureRepo) => ({
+          SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
+        }),
+        buildThreadsResponse: ({ featureSha, mainSha }) =>
           makeThreadsResponse([
             makeManagedSummaryThread(
               makeManagedReviewState({
-                reviewedCommit: fixture.mainSha,
-                pullRequestBaseRef: fixture.mainSha,
+                reviewedCommit: featureSha,
+                pullRequestBaseRef: mainSha,
+                reviewHistory: [
+                  {
+                    reviewedCommit: mainSha,
+                    reviewMode: "full",
+                    model: "openai/gpt-5.4",
+                    buildNumber: "99",
+                    buildId: "99",
+                    buildLink: "https://dev.azure.com/acme/project/_build/results?buildId=99",
+                    costUsd: 0.1234,
+                  },
+                ],
               }),
             ),
           ]),
-        capturePrompt: true,
       })
 
-      const summaryUpdate = result.calls.find(
-        (call) => call.init?.method === "PATCH" && /\/threads\/1(?:\/comments\/10)?\?/.test(call.url),
-      )
-
-      const failureCreate = result.calls.find(
-        (call) => call.init?.method === "POST" && call.url.endsWith("/threads?api-version=7.1"),
-      )
-
-      const content = extractCommentContent(failureCreate?.init?.body)
-
-      expect(result.exitCode).toBe(1)
-      expect(result.summaryPrompt).toBeUndefined()
-      expect(summaryUpdate).toBeUndefined()
-      expect(content).toContain("Verdict: **fail**")
-      expect(content).toContain("<!-- open-azdo-failure:")
-      expect(content).not.toContain("reviewedCommit")
-    },
+      expect(result.exitCode).toBe(0)
+      expect(result.calls.filter((call) => call.init?.method === "PATCH")).toEqual([])
+      expect(result.calls.filter((call) => call.init?.method === "POST")).toEqual([])
+    }),
   )
 
-  test.each([
-    ["unrepairable JSON", { type: "success", output: { response: "{}{}", sessionId: "ses_test" } }],
-    [
-      "invalid output",
-      {
+  it.effect("reruns a full review when the stored managed-review base differs", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {},
+        envOverrides: ({ featureSha }: FixtureRepo) => ({
+          SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
+        }),
+        buildThreadsResponse: ({ featureSha }) =>
+          makeThreadsResponse([
+            makeManagedSummaryThread(
+              makeManagedReviewState({
+                reviewedCommit: featureSha,
+                pullRequestBaseRef: "stale-base-sha",
+              }),
+            ),
+          ]),
+      })
+
+      expect(result.exitCode).toBe(0)
+      expect(
+        result.calls.filter((call) => call.init?.method === "GET" && call.url.endsWith("/threads?api-version=7.1")),
+      ).toHaveLength(2)
+      expect(result.calls.filter((call) => call.init?.method === "POST")).toHaveLength(1)
+    }),
+  )
+
+  it.effect("keeps untouched older managed findings in the follow-up summary", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {
+          review: {
+            type: "success",
+            output: passingFollowUpOutput,
+          },
+          summary: {
+            type: "success",
+            output: passingFollowUpSummaryOutput,
+          },
+        },
+        envOverrides: ({ featureSha }: FixtureRepo) => ({
+          SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
+        }),
+        buildThreadsResponse: ({ mainSha }) =>
+          makeThreadsResponse([
+            makeManagedSummaryThread(
+              makeManagedReviewState({
+                reviewedCommit: mainSha,
+                pullRequestBaseRef: mainSha,
+                reviewHistory: [
+                  {
+                    reviewedCommit: mainSha,
+                    reviewMode: "full",
+                    model: "openai/gpt-5.4",
+                    buildNumber: "99",
+                    buildId: "99",
+                    buildLink: "https://dev.azure.com/acme/project/_build/results?buildId=99",
+                    costUsd: 0.1234,
+                  },
+                ],
+              }),
+            ),
+            makeManagedFindingThread({
+              severity: "high",
+              confidence: "high",
+              title: "Previous finding",
+              body: "This older issue is still open.",
+              filePath: "src/other.ts",
+              line: 20,
+            }),
+          ]),
+      })
+
+      const summaryUpdate = result.calls.find((call) => call.url.endsWith("/threads/1/comments/10?api-version=7.1"))
+      const summaryContent = parseRequestBody(summaryUpdate?.init?.body).content
+
+      expect(result.exitCode).toBe(0)
+      expect(summaryContent).toContain("Verdict: **concerns**")
+      expect(summaryContent).toContain(
+        "1 finding is carried forward from earlier managed reviews outside this follow-up diff.",
+      )
+      expect(summaryContent).toContain("$0.1690")
+    }),
+  )
+
+  it.effect("reuses linked managed finding threads and closes only explicitly resolved ones", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: {
+          review: {
+            type: "success",
+            output: makePromptResponse({
+              verdict: "concerns",
+              findings: [
+                {
+                  severity: "high",
+                  confidence: "high",
+                  title: "Updated finding wording",
+                  body: "Fresh evidence for the same issue.",
+                  filePath: "src/example.ts",
+                  line: 2,
+                  managedFindingId: 2,
+                },
+              ],
+              resolvedManagedFindingIds: [3],
+              unmappedNotes: [],
+            }),
+          },
+        },
+        buildThreadsResponse: () =>
+          makeThreadsResponse([
+            makeManagedSummaryThread(makeManagedReviewState()),
+            makeManagedFindingThread({
+              severity: "high",
+              confidence: "high",
+              title: "Earlier finding wording",
+              body: "Older evidence.",
+              filePath: "src/example.ts",
+              line: 2,
+            }),
+            makeManagedFindingThread(
+              {
+                severity: "medium",
+                confidence: "high",
+                title: "Resolved finding",
+                body: "This one should close.",
+                filePath: "src/example.ts",
+                line: 1,
+              },
+              3,
+            ),
+          ]),
+      })
+
+      const reusedFindingUpdate = result.calls.find(
+        (call) =>
+          call.init?.method === "PATCH" &&
+          call.url.endsWith("/threads/2/comments/20?api-version=7.1") &&
+          extractCommentContent(call.init?.body).includes("Updated finding wording"),
+      )
+
+      const duplicateFindingCreate = result.calls.find(
+        (call) =>
+          call.init?.method === "POST" &&
+          call.url.endsWith("/threads?api-version=7.1") &&
+          extractCommentContent(call.init?.body).includes("Updated finding wording"),
+      )
+
+      const resolvedThreadClose = result.calls.find(
+        (call) => call.init?.method === "PATCH" && call.url.endsWith("/threads/3?api-version=7.1"),
+      )
+
+      expect(result.exitCode).toBe(0)
+      expect(reusedFindingUpdate).toBeDefined()
+      expect(duplicateFindingCreate).toBeUndefined()
+      expect(resolvedThreadClose).toBeDefined()
+    }),
+  )
+
+  it.effect.each(["", "{}{}", "Done."])(
+    "fails without advancing the review checkpoint for undecodable output %j",
+    (response) =>
+      Effect.gen(function* () {
+        const result = yield* runReviewScenario({
+          opencode: { review: { type: "success", output: { response, sessionId: "ses_test" } } },
+          buildThreadsResponse: (fixture) =>
+            makeThreadsResponse([
+              makeManagedSummaryThread(
+                makeManagedReviewState({
+                  reviewedCommit: fixture.mainSha,
+                  pullRequestBaseRef: fixture.mainSha,
+                }),
+              ),
+            ]),
+          capturePrompt: true,
+        })
+
+        const summaryUpdate = result.calls.find(
+          (call) => call.init?.method === "PATCH" && /\/threads\/1(?:\/comments\/10)?\?/.test(call.url),
+        )
+
+        const failureCreate = result.calls.find(
+          (call) => call.init?.method === "POST" && call.url.endsWith("/threads?api-version=7.1"),
+        )
+
+        const content = extractCommentContent(failureCreate?.init?.body)
+
+        expect(result.exitCode).toBe(1)
+        expect(result.summaryPrompt).toBeUndefined()
+        expect(summaryUpdate).toBeUndefined()
+        expect(content).toContain("Verdict: **fail**")
+        expect(content).toContain("<!-- open-azdo-failure:")
+        expect(content).not.toContain("reviewedCommit")
+      }),
+  )
+
+  it.effect.each([
+    {
+      scenario: "unrepairable JSON",
+      summary: { type: "success", output: { response: "{}{}", sessionId: "ses_test" } },
+    },
+    {
+      scenario: "invalid output",
+      summary: {
         type: "typed-failure",
         error: new OpenCodeOutputError({ message: "OpenCode output could not be decoded.", output: "" }),
       },
-    ],
-    [
-      "invocation failure",
-      {
+    },
+    {
+      scenario: "invocation failure",
+      summary: {
         type: "typed-failure",
         error: new OpenCodeInvocationError({ message: "OpenCode timed out.", stderr: "", exitCode: -1 }),
       },
-    ],
-  ] satisfies ReadonlyArray<readonly [string, ReviewScript]>)(
-    "falls back after summary %s",
-    async (_scenario, summary) => {
-      const result = await runReviewScenario({
+    },
+  ] satisfies ReadonlyArray<{ readonly scenario: string; readonly summary: ReviewScript }>)(
+    "falls back after summary $scenario",
+    ({ summary }) =>
+      Effect.gen(function* () {
+        const result = yield* runReviewScenario({
+          opencode: {
+            summary,
+          },
+        })
+
+        const summaryCreate = result.calls.find(
+          (call) =>
+            call.init?.method === "POST" &&
+            call.url.endsWith("/threads?api-version=7.1") &&
+            extractCommentContent(call.init?.body).includes("<!-- open-azdo-review:"),
+        )
+
+        expect(result.exitCode).toBe(0)
+        expect(extractCommentContent(summaryCreate?.init?.body)).toContain("- Use the updated value (src/example.ts:2)")
+        expect(extractCommentContent(summaryCreate?.init?.body)).toContain(
+          `"reviewedCommit":"${result.fixture.featureSha}"`,
+        )
+        expect(
+          result.calls.some(
+            (call) => call.init?.method === "POST" && extractCommentContent(call.init.body).includes("<!-- open-azdo:"),
+          ),
+        ).toBe(true)
+      }),
+  )
+
+  it.effect("does not turn a summary defect into a completed review", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
+        opencode: { summary: { type: "failure", message: "summary defect" } },
+      })
+
+      expect(result.exitCode).toBe(1)
+      expect(
+        result.calls
+          .filter((call) => call.init?.method === "POST")
+          .map((call) => extractCommentContent(call.init?.body))
+          .join("\n"),
+      ).not.toContain("reviewedCommit")
+    }),
+  )
+
+  it.effect("preserves interruption of the optional summary", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(runReviewScenario({ opencode: { summary: { type: "interrupted" } } }))
+
+      expect(Exit.isFailure(exit)).toBe(true)
+
+      if (Exit.isFailure(exit)) {
+        expect(Cause.hasInterrupts(exit.cause)).toBe(true)
+        expect(Cause.pretty(exit.cause)).toMatch(/interrupt/i)
+      }
+    }),
+  )
+
+  it.effect("falls back to a deterministic summary when the summary pass returns invalid ids", () =>
+    Effect.gen(function* () {
+      const result = yield* runReviewScenario({
         opencode: {
-          summary,
+          summary: {
+            type: "success",
+            output: makePromptResponse({
+              highlights: [
+                {
+                  subjectIds: ["missing-subject"],
+                  text: "Invented issue.",
+                },
+              ],
+            }),
+          },
         },
       })
 
@@ -1370,111 +1453,51 @@ describe("e2e", () => {
         (call) =>
           call.init?.method === "POST" &&
           call.url.endsWith("/threads?api-version=7.1") &&
-          extractCommentContent(call.init?.body).includes("<!-- open-azdo-review:"),
+          extractCommentContent(call.init?.body).includes("Verdict: **concerns**"),
       )
+
+      const summaryContent = extractCommentContent(summaryCreate?.init?.body)
 
       expect(result.exitCode).toBe(0)
-      expect(extractCommentContent(summaryCreate?.init?.body)).toContain("- Use the updated value (src/example.ts:2)")
-      expect(extractCommentContent(summaryCreate?.init?.body)).toContain(
-        `"reviewedCommit":"${result.fixture.featureSha}"`,
-      )
-      expect(
-        result.calls.some(
-          (call) => call.init?.method === "POST" && extractCommentContent(call.init.body).includes("<!-- open-azdo:"),
-        ),
-      ).toBe(true)
-    },
+      expect(summaryContent).toContain("⚠️ Review verdict: concerns. 1 finding.")
+      expect(summaryContent).toContain("- Use the updated value (src/example.ts:2)")
+      expect(summaryContent).not.toContain("Invented issue.")
+    }),
   )
 
-  test("does not turn a summary defect into a completed review", async () => {
-    const result = await runReviewScenario({
-      opencode: { summary: { type: "failure", message: "summary defect" } },
-    })
+  it.effect("falls back to a full review when a follow-up range only adds a merge from the target branch", () =>
+    Effect.gen(function* () {
+      const fixture = yield* withTempRepo(createTargetMergeFollowUpRepo)
+      let prompt: string | undefined
 
-    expect(result.exitCode).toBe(1)
-    expect(
-      result.calls
-        .filter((call) => call.init?.method === "POST")
-        .map((call) => extractCommentContent(call.init?.body))
-        .join("\n"),
-    ).not.toContain("reviewedCommit")
-  })
+      const { fetchMock, calls } = makeFetchMock((url, init) => {
+        if (url.endsWith("/_apis/connectionData")) {
+          return Response.json({ authenticatedUser: { id: BOT_ID } })
+        }
 
-  test("preserves interruption of the optional summary", async () => {
-    const exit = await Effect.runPromiseExit(
-      Effect.promise(() => runReviewScenario({ opencode: { summary: { type: "interrupted" } } })),
-    )
+        if (url.includes("/pullRequests/42?includeWorkItemRefs=true&api-version=7.1") && init?.method === "GET") {
+          return Response.json({
+            title: "Feature PR",
+            description: "Adds a new export",
+            workItemRefs: [],
+          })
+        }
 
-    expect(Exit.isFailure(exit)).toBe(true)
+        if (url.endsWith("/threads?api-version=7.1") && init?.method === "GET") {
+          return makeThreadsResponse([
+            makeManagedSummaryThread(
+              makeManagedReviewState({
+                reviewedCommit: fixture.reviewedSha,
+                pullRequestBaseRef: fixture.targetSha,
+              }),
+            ),
+          ])
+        }
 
-    if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toMatch(/interrupt/i)
-  })
+        return Response.json({ id: calls.length })
+      })
 
-  test("falls back to a deterministic summary when the summary pass returns invalid ids", async () => {
-    const result = await runReviewScenario({
-      opencode: {
-        summary: {
-          type: "success",
-          output: makePromptResponse({
-            highlights: [
-              {
-                subjectIds: ["missing-subject"],
-                text: "Invented issue.",
-              },
-            ],
-          }),
-        },
-      },
-    })
-
-    const summaryCreate = result.calls.find(
-      (call) =>
-        call.init?.method === "POST" &&
-        call.url.endsWith("/threads?api-version=7.1") &&
-        extractCommentContent(call.init?.body).includes("Verdict: **concerns**"),
-    )
-
-    const summaryContent = extractCommentContent(summaryCreate?.init?.body)
-
-    expect(result.exitCode).toBe(0)
-    expect(summaryContent).toContain("⚠️ Review verdict: concerns. 1 finding.")
-    expect(summaryContent).toContain("- Use the updated value (src/example.ts:2)")
-    expect(summaryContent).not.toContain("Invented issue.")
-  })
-
-  test("falls back to a full review when a follow-up range only adds a merge from the target branch", async () => {
-    const fixture = await createTargetMergeFollowUpRepo()
-    let prompt: string | undefined
-
-    const { fetchMock, calls } = makeFetchMock((url, init) => {
-      if (url.endsWith("/_apis/connectionData")) {
-        return Response.json({ authenticatedUser: { id: BOT_ID } })
-      }
-
-      if (url.includes("/pullRequests/42?includeWorkItemRefs=true&api-version=7.1") && init?.method === "GET") {
-        return Response.json({
-          title: "Feature PR",
-          description: "Adds a new export",
-          workItemRefs: [],
-        })
-      }
-
-      if (url.endsWith("/threads?api-version=7.1") && init?.method === "GET") {
-        return makeThreadsResponse([
-          makeManagedSummaryThread(
-            makeManagedReviewState({
-              reviewedCommit: fixture.reviewedSha,
-              pullRequestBaseRef: fixture.targetSha,
-            }),
-          ),
-        ])
-      }
-
-      return Response.json({ id: calls.length })
-    })
-
-    try {
-      const exitCode = await runReview(
+      const exitCode = yield* runReview(
         fixture.repoDir,
         {
           ...makeBaseEnv(),
@@ -1498,8 +1521,6 @@ describe("e2e", () => {
       expect(prompt).toContain(`"baseRef":"${fixture.targetSha}"`)
       expect(prompt).toContain('"headRef":"HEAD"')
       expect(prompt).not.toContain("open-azdo.yaml")
-    } finally {
-      await rm(fixture.repoDir, { recursive: true, force: true })
-    }
-  })
+    }),
+  )
 })
