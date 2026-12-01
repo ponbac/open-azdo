@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 
 import {
@@ -32,13 +32,13 @@ const scopedDeletedLinesByFile = new Map<string, Set<number>>()
 const summaryContent = buildSummaryComment(makeSummarySnapshot())
 
 describe("review publisher", () => {
-  test("creates summary and inline threads for new managed findings", async () => {
-    const finding = makeReviewFinding({ filePath: "back\\slash.ts" })
-    const createThreadCalls: string[] = []
-    const inlinePaths: string[] = []
+  it.effect("creates summary and inline threads for new managed findings", () =>
+    Effect.gen(function* () {
+      const finding = makeReviewFinding({ filePath: "back\\slash.ts" })
+      const createThreadCalls: string[] = []
+      const inlinePaths: string[] = []
 
-    const result = await Effect.runPromise(
-      publishReview({
+      const result = yield* publishReview({
         authenticatedIdentity: BOT_ID,
         context,
         token,
@@ -62,29 +62,29 @@ describe("review publisher", () => {
               }),
           }),
         ),
-      ),
-    )
+      )
 
-    expect(result.actions).toHaveLength(2)
-    expect(createThreadCalls).toHaveLength(2)
-    expect(inlinePaths).toEqual(["/back\\slash.ts"])
-  })
+      expect(result.actions).toHaveLength(2)
+      expect(createThreadCalls).toHaveLength(2)
+      expect(inlinePaths).toEqual(["/back\\slash.ts"])
+    }),
+  )
 
-  test("updates existing summary, reuses linked findings, and closes only explicitly resolved threads", async () => {
-    const finding = makeReviewFinding({
-      managedFindingId: ThreadId.make(2),
-    })
+  it.effect("updates existing summary, reuses linked findings, and closes only explicitly resolved threads", () =>
+    Effect.gen(function* () {
+      const finding = makeReviewFinding({
+        managedFindingId: ThreadId.make(2),
+      })
 
-    const staleFinding = makeReviewFinding({
-      title: "Stale finding",
-      line: 3,
-    })
+      const staleFinding = makeReviewFinding({
+        title: "Stale finding",
+        line: 3,
+      })
 
-    const updateCommentCalls: number[] = []
-    const updateStatusCalls: number[] = []
+      const updateCommentCalls: number[] = []
+      const updateStatusCalls: number[] = []
 
-    const result = await Effect.runPromise(
-      publishReview({
+      const result = yield* publishReview({
         authenticatedIdentity: BOT_ID,
         context,
         token,
@@ -116,73 +116,75 @@ describe("review publisher", () => {
               }),
           }),
         ),
-      ),
-    )
+      )
 
-    expect(result.actions.map((action) => action.type)).toEqual(["upsert-finding", "close-thread", "upsert-summary"])
-    expect(updateCommentCalls).toEqual([20, 10])
-    expect(updateStatusCalls).toEqual([2, 3, 1])
-  })
+      expect(result.actions.map((action) => action.type)).toEqual(["upsert-finding", "close-thread", "upsert-summary"])
+      expect(updateCommentCalls).toEqual([20, 10])
+      expect(updateStatusCalls).toEqual([2, 3, 1])
+    }),
+  )
 
-  test.each([1, 2])("resolves the summary and any active failure notice (failure status %i)", async (failureStatus) => {
-    const updateStatusCalls: Array<{ threadId: number; status: number }> = []
+  it.effect.each([1, 2] as const)(
+    "resolves the summary and any active failure notice (failure status %i)",
+    (failureStatus) =>
+      Effect.gen(function* () {
+        const updateStatusCalls: Array<{ threadId: number; status: number }> = []
 
-    await Effect.runPromise(
-      publishReview({
-        authenticatedIdentity: BOT_ID,
-        context,
-        token,
-        dryRun: false,
-        summaryContent,
-        summaryVerdict: "pass",
-        inlineFindings: [],
-        resolvedManagedFindingIds: [],
-        reviewMode: "full",
-        scopedChangedLinesByFile,
-        scopedDeletedLinesByFile,
-      }).pipe(
-        Effect.provideService(
-          AzureDevOpsClient,
-          makeAzureDevOpsClient({
-            listThreads: () =>
-              Effect.succeed([
-                makeManagedSummaryThread(),
-                {
-                  id: ThreadId.make(8),
-                  status: failureStatus,
-                  comments: [
-                    {
-                      id: CommentId.make(80),
-                      author: { id: BOT_ID },
-                      content: 'Failed\n<!-- open-azdo-failure:{"kind":"failure"} -->',
-                    },
-                  ],
-                },
-              ]),
-            updateThreadStatus: (input) =>
-              Effect.sync(() => {
-                updateStatusCalls.push({ threadId: input.threadId, status: input.status })
-              }),
-          }),
-        ),
-      ),
-    )
+        yield* publishReview({
+          authenticatedIdentity: BOT_ID,
+          context,
+          token,
+          dryRun: false,
+          summaryContent,
+          summaryVerdict: "pass",
+          inlineFindings: [],
+          resolvedManagedFindingIds: [],
+          reviewMode: "full",
+          scopedChangedLinesByFile,
+          scopedDeletedLinesByFile,
+        }).pipe(
+          Effect.provideService(
+            AzureDevOpsClient,
+            makeAzureDevOpsClient({
+              listThreads: () =>
+                Effect.succeed([
+                  makeManagedSummaryThread(),
+                  {
+                    id: ThreadId.make(8),
+                    status: failureStatus,
+                    comments: [
+                      {
+                        id: CommentId.make(80),
+                        author: { id: BOT_ID },
+                        content: 'Failed\n<!-- open-azdo-failure:{"kind":"failure"} -->',
+                      },
+                    ],
+                  },
+                ]),
+              updateThreadStatus: (input) =>
+                Effect.sync(() => {
+                  updateStatusCalls.push({ threadId: input.threadId, status: input.status })
+                }),
+            }),
+          ),
+        )
 
-    expect(updateStatusCalls).toEqual(
-      failureStatus === 1
-        ? [
-            { threadId: 8, status: 2 },
-            { threadId: 1, status: 2 },
-          ]
-        : [{ threadId: 1, status: 2 }],
-    )
-  })
+        expect(updateStatusCalls).toEqual(
+          failureStatus === 1
+            ? [
+                { threadId: 8, status: 2 },
+                { threadId: 1, status: 2 },
+              ]
+            : [{ threadId: 1, status: 2 }],
+        )
+      }),
+  )
 
-  test("surfaces comment post failures", async () => {
-    const finding = makeReviewFinding()
+  it.effect("surfaces comment post failures", () =>
+    Effect.gen(function* () {
+      const finding = makeReviewFinding()
 
-    const exit = await Effect.runPromiseExit(
-      publishReview({
+      const failure = yield* publishReview({
         authenticatedIdentity: BOT_ID,
         context,
         token,
@@ -209,19 +211,20 @@ describe("review publisher", () => {
               ),
           }),
         ),
-      ),
-    )
+        Effect.flip,
+      )
 
-    expect(exit._tag).toBe("Failure")
-  })
+      expect(failure._tag).toBe("@open-azdo/azdo/AzureDevOpsHttpError")
+    }),
+  )
 
-  test("publishes failure separately without overwriting or copying the committed checkpoint", async () => {
-    const createThreadCalls: CreateThreadInput[] = []
-    const updateCommentCalls: UpdateCommentInput[] = []
-    const updateStatusCalls: UpdateThreadStatusInput[] = []
+  it.effect("publishes failure separately without overwriting or copying the committed checkpoint", () =>
+    Effect.gen(function* () {
+      const createThreadCalls: CreateThreadInput[] = []
+      const updateCommentCalls: UpdateCommentInput[] = []
+      const updateStatusCalls: UpdateThreadStatusInput[] = []
 
-    await Effect.runPromise(
-      publishFailureSummary({
+      yield* publishFailureSummary({
         context,
         token,
         dryRun: false,
@@ -255,28 +258,28 @@ describe("review publisher", () => {
               }),
           }),
         ),
-      ),
-    )
+      )
 
-    expect(updateCommentCalls).toEqual([])
-    expect(updateStatusCalls).toEqual([])
-    expect(createThreadCalls).toHaveLength(1)
-    expect(createThreadCalls[0]?.status).toBe(1)
+      expect(updateCommentCalls).toEqual([])
+      expect(updateStatusCalls).toEqual([])
+      expect(createThreadCalls).toHaveLength(1)
+      expect(createThreadCalls[0]?.status).toBe(1)
 
-    const content = createThreadCalls[0]?.content ?? ""
+      const content = createThreadCalls[0]?.content ?? ""
 
-    expect(content).toContain("Verdict: **fail**")
-    expect(content).toContain("Review execution failed.\n\nFailed badly")
-    expect(content).toContain('<!-- open-azdo-failure:{"kind":"failure"} -->')
-    expect(content).not.toContain("reviewedCommit")
-  })
+      expect(content).toContain("Verdict: **fail**")
+      expect(content).toContain("Review execution failed.\n\nFailed badly")
+      expect(content).toContain('<!-- open-azdo-failure:{"kind":"failure"} -->')
+      expect(content).not.toContain("reviewedCommit")
+    }),
+  )
 
-  test("ignores existing thread comments without string content", async () => {
-    const finding = makeReviewFinding()
-    const createThreadCalls: string[] = []
+  it.effect("ignores existing thread comments without string content", () =>
+    Effect.gen(function* () {
+      const finding = makeReviewFinding()
+      const createThreadCalls: string[] = []
 
-    const result = await Effect.runPromise(
-      publishReview({
+      const result = yield* publishReview({
         authenticatedIdentity: BOT_ID,
         context,
         token,
@@ -311,10 +314,10 @@ describe("review publisher", () => {
               }),
           }),
         ),
-      ),
-    )
+      )
 
-    expect(result.actions.some((action) => action.type === "upsert-summary")).toBe(true)
-    expect(createThreadCalls).toHaveLength(1)
-  })
+      expect(result.actions.some((action) => action.type === "upsert-summary")).toBe(true)
+      expect(createThreadCalls).toHaveLength(1)
+    }),
+  )
 })

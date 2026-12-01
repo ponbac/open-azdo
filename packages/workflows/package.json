@@ -9,7 +9,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit --pretty false",
     "typecheck:tsc": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun --bun vitest run --config ../../vitest.config.ts"
   },
   "dependencies": {
     "@open-azdo/azdo": "workspace:*",

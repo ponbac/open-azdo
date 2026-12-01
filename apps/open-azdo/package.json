@@ -22,10 +22,10 @@
   "scripts": {
     "build": "bun run build.ts",
     "sandbox:capture": "bun run ./bin/open-azdo.ts sandbox capture",
-    "test:integration": "bun test ./test/live.integration.test.ts",
+    "test:integration": "bun run test ./test/live.integration.test.ts",
     "typecheck": "tsc --noEmit --pretty false",
     "typecheck:tsc": "tsc --noEmit",
-    "test": "bun test",
+    "test": "bun --bun vitest run --config ../../vitest.config.ts",
     "prepublishOnly": "bun install --cwd ../.. --frozen-lockfile && bun run --cwd ../.. check && bun run build"
   },
   "dependencies": {

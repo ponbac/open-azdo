@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "vitest"
 
 import { buildReviewSummaryPrompt } from "../src/review/ReviewSummaryPrompt"
 import type { ReviewSummarySubject } from "../src/review/ReviewSummary"

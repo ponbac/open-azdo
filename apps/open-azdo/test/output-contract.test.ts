@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "vitest"
 import { spawnSync } from "node:child_process"
 import { resolve } from "node:path"
 
@@ -26,7 +26,7 @@ const runOutputContract = (jsonLogs: boolean) => {
   `
 
   return spawnSync("bun", ["-e", script], {
-    cwd: resolve(import.meta.dir, ".."),
+    cwd: resolve(import.meta.dirname, ".."),
     env: {
       ...process.env,
       OPEN_AZDO_TEST_JSON: jsonLogs ? "true" : "false",
@@ -87,7 +87,7 @@ describe("output contract", () => {
         "://nested-cause-sentinel",
       ],
       {
-        cwd: resolve(import.meta.dir, ".."),
+        cwd: resolve(import.meta.dirname, ".."),
         env: {
           ...process.env,
           SYSTEM_ACCESSTOKEN: "system-token",

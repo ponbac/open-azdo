@@ -1,11 +1,10 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Logger, Schema } from "effect"
 import * as Duration from "effect/Duration"
 import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
 import type { EventSubscribeOutput as Event, SessionMessageAssistant, SessionMessageIdle } from "@opencode/client"
 
-import { OpenCodeInvocationError, OpenCodeOutputError } from "@open-azdo/core/errors"
 import { JsonLoggerLayer } from "@open-azdo/core/logging"
 import { OpenCodeRunner, buildOpenCodeConfig } from "@open-azdo/core/opencode"
 
@@ -143,29 +142,26 @@ const usage = {
   tokens: { input: 100, output: 20, reasoning: 5, cacheRead: 10, cacheWrite: 2 },
 }
 
-const collectProgressLogs = async (events: AsyncIterable<Event>, sessionId = "ses_target") => {
-  const errorLines = await Effect.runPromise(
-    Effect.gen(function* () {
-      yield* runOpenCodeProgressLogger({
-        events,
-        sessionId,
-      })
+const collectProgressLogs = (events: AsyncIterable<Event>, sessionId = "ses_target") =>
+  Effect.gen(function* () {
+    yield* runOpenCodeProgressLogger({
+      events,
+      sessionId,
+    })
 
-      return yield* TestConsole.errorLines
-    }).pipe(Effect.provide(JsonLoggerLayer), Effect.provide(TestConsole.layer)),
-  )
+    const errorLines = yield* TestConsole.errorLines
 
-  const decodeLog = Schema.decodeUnknownSync(
-    Schema.fromJsonString(
-      Schema.Struct({
-        message: Schema.String,
-        annotations: Schema.optionalKey(Schema.Struct({ detail: Schema.optionalKey(Schema.String) })),
-      }),
-    ),
-  )
+    const decodeLog = Schema.decodeUnknownSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          message: Schema.String,
+          annotations: Schema.optionalKey(Schema.Struct({ detail: Schema.optionalKey(Schema.String) })),
+        }),
+      ),
+    )
 
-  return errorLines.map((line) => decodeLog(String(line)))
-}
+    return errorLines.map((line) => decodeLog(String(line)))
+  }).pipe(Effect.provide(JsonLoggerLayer))
 
 const collectEffectConsole = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
@@ -176,85 +172,85 @@ const collectEffectConsole = <A, E>(effect: Effect.Effect<A, E>) =>
       errorLines: yield* TestConsole.errorLines,
       logLines: yield* TestConsole.logLines,
     }
-  }).pipe(
-    Effect.provide(JsonLoggerLayer),
-    Effect.provide(Layer.succeed(Logger.LogToStderr)(true)),
-    Effect.provide(TestConsole.layer),
-  )
+  }).pipe(Effect.provide(JsonLoggerLayer), Effect.provide(Layer.succeed(Logger.LogToStderr)(true)))
 
 const reduceProgressLogs = (events: ReadonlyArray<Event>) =>
   reduceOpenCodeProgressBatch(initialOpenCodeProgressState, events).logs
 
 describe("opencode", () => {
-  test("passes parsed model, prompt, config, format, and variant to the sdk runtime", async () => {
-    let receivedRequest: OpenCodeSdkPromptRequest | undefined
+  it.effect("passes parsed model, prompt, config, format, and variant to the sdk runtime", () =>
+    Effect.gen(function* () {
+      let receivedRequest: OpenCodeSdkPromptRequest | undefined
 
-    const sdkRuntime = makeOpenCodeSdkRuntime((request) => {
-      receivedRequest = request
+      const sdkRuntime = makeOpenCodeSdkRuntime((request) => {
+        receivedRequest = request
 
-      return Effect.succeed({
-        response: '{"summary":"Summary","verdict":"pass","findings":[],"unmappedNotes":[]}',
+        return Effect.succeed({
+          response: '{"summary":"Summary","verdict":"pass","findings":[],"unmappedNotes":[]}',
+        })
       })
-    })
 
-    const request = makeOpenCodeRunRequest({
-      workspace: process.cwd(),
-      model: "azure/deployments/gpt-5.4-mini",
-      variant: "high",
-      timeout: Duration.seconds(450),
-      format: {
-        type: "json_schema",
-        schema: {
-          type: "object",
+      const request = makeOpenCodeRunRequest({
+        workspace: process.cwd(),
+        model: "azure/deployments/gpt-5.4-mini",
+        variant: "high",
+        timeout: Duration.seconds(450),
+        format: {
+          type: "json_schema",
+          schema: {
+            type: "object",
+          },
         },
-      },
-    })
-
-    const result = await Effect.runPromise(runOpenCode(request, sdkRuntime))
-
-    expect(result.response).toContain('"summary":"Summary"')
-    expect(receivedRequest).toEqual({
-      workspace: process.cwd(),
-      model: {
-        providerID: "azure",
-        modelID: "deployments/gpt-5.4-mini",
-      },
-      agent: request.agent,
-      variant: "high",
-      timeout: request.timeout,
-      prompt: request.prompt,
-      inheritedEnv: {},
-      format: request.format,
-      config: buildOpenCodeConfig(request.agent),
-    })
-  })
-
-  test("passes through native openai gpt-5.4-mini models without provider overrides", async () => {
-    let receivedRequest: OpenCodeSdkPromptRequest | undefined
-
-    const sdkRuntime = makeOpenCodeSdkRuntime((request) => {
-      receivedRequest = request
-
-      return Effect.succeed({
-        response: '{"summary":"Summary","verdict":"pass","findings":[],"unmappedNotes":[]}',
       })
-    })
 
-    const request = makeOpenCodeRunRequest({
-      workspace: process.cwd(),
-      model: "openai/gpt-5.4-mini",
-    })
+      const result = yield* runOpenCode(request, sdkRuntime)
 
-    await Effect.runPromise(runOpenCode(request, sdkRuntime))
+      expect(result.response).toContain('"summary":"Summary"')
+      expect(receivedRequest).toEqual({
+        workspace: process.cwd(),
+        model: {
+          providerID: "azure",
+          modelID: "deployments/gpt-5.4-mini",
+        },
+        agent: request.agent,
+        variant: "high",
+        timeout: request.timeout,
+        prompt: request.prompt,
+        inheritedEnv: {},
+        format: request.format,
+        config: buildOpenCodeConfig(request.agent),
+      })
+    }),
+  )
 
-    expect(receivedRequest?.model).toEqual({
-      providerID: "openai",
-      modelID: "gpt-5.4-mini",
-    })
-    expect(receivedRequest?.config).toEqual(buildOpenCodeConfig(request.agent))
-  })
+  it.effect("passes through native openai gpt-5.4-mini models without provider overrides", () =>
+    Effect.gen(function* () {
+      let receivedRequest: OpenCodeSdkPromptRequest | undefined
 
-  test("denies by default and allows inspection plus unrestricted shell verification", () => {
+      const sdkRuntime = makeOpenCodeSdkRuntime((request) => {
+        receivedRequest = request
+
+        return Effect.succeed({
+          response: '{"summary":"Summary","verdict":"pass","findings":[],"unmappedNotes":[]}',
+        })
+      })
+
+      const request = makeOpenCodeRunRequest({
+        workspace: process.cwd(),
+        model: "openai/gpt-5.4-mini",
+      })
+
+      yield* runOpenCode(request, sdkRuntime)
+
+      expect(receivedRequest?.model).toEqual({
+        providerID: "openai",
+        modelID: "gpt-5.4-mini",
+      })
+      expect(receivedRequest?.config).toEqual(buildOpenCodeConfig(request.agent))
+    }),
+  )
+
+  it("denies by default and allows inspection plus unrestricted shell verification", () => {
     const config = buildOpenCodeConfig("azdo-review")
     const permissions = config.agents["azdo-review"]?.permissions ?? []
 
@@ -271,9 +267,9 @@ describe("opencode", () => {
     })
   })
 
-  test("returns structured output and model error metadata from the sdk runtime", async () => {
-    const result = await Effect.runPromise(
-      runOpenCode(
+  it.effect("returns structured output and model error metadata from the sdk runtime", () =>
+    Effect.gen(function* () {
+      const result = yield* runOpenCode(
         makeOpenCodeRunRequest(),
         makeOpenCodeSdkRuntime(() =>
           Effect.succeed({
@@ -301,58 +297,58 @@ describe("opencode", () => {
             },
           }),
         ),
-      ),
-    )
+      )
 
-    expect(result).toEqual({
-      response: '{"summary":"Summary"}',
-      structured: {
-        summary: "Summary",
-        verdict: "pass",
-        findings: [],
-        unmappedNotes: [],
-      },
-      sessionId: "ses_123",
-      usage: {
-        costUsd: 0.12,
-        tokens: {
-          input: 100,
-          output: 20,
-          reasoning: 5,
-          cacheRead: 10,
-          cacheWrite: 2,
+      expect(result).toEqual({
+        response: '{"summary":"Summary"}',
+        structured: {
+          summary: "Summary",
+          verdict: "pass",
+          findings: [],
+          unmappedNotes: [],
         },
-      },
-      modelError: {
-        name: "provider.invalid-request",
-        message: "schema mismatch",
-      },
-    })
-  })
+        sessionId: "ses_123",
+        usage: {
+          costUsd: 0.12,
+          tokens: {
+            input: 100,
+            output: 20,
+            reasoning: 5,
+            cacheRead: 10,
+            cacheWrite: 2,
+          },
+        },
+        modelError: {
+          name: "provider.invalid-request",
+          message: "schema mismatch",
+        },
+      })
+    }),
+  )
 
-  test.each(["gpt-5.4", "/gpt-5.4", "openai/"])("rejects malformed model %s before invoking the SDK", async (model) => {
-    let prompts = 0
+  it.effect.each(["gpt-5.4", "/gpt-5.4", "openai/"])("rejects malformed model %s before invoking the SDK", (model) =>
+    Effect.gen(function* () {
+      let prompts = 0
 
-    const sdkRuntime = makeOpenCodeSdkRuntime(() => {
-      prompts += 1
+      const sdkRuntime = makeOpenCodeSdkRuntime(() => {
+        prompts += 1
 
-      return Effect.succeed({ response: "usable response" })
-    })
+        return Effect.succeed({ response: "usable response" })
+      })
 
-    const failure = await Effect.runPromise(
-      runOpenCode(makeOpenCodeRunRequest({ model }), sdkRuntime).pipe(Effect.flip),
-    )
+      const failure = yield* runOpenCode(makeOpenCodeRunRequest({ model }), sdkRuntime).pipe(Effect.flip)
 
-    expect(failure).toBeInstanceOf(OpenCodeOutputError)
-    expect(failure).toMatchObject({ output: model })
-    expect(prompts).toBe(0)
-  })
+      expect(failure._tag).toBe("@open-azdo/core/OpenCodeOutputError")
+      expect(failure).toMatchObject({ output: model })
+      expect(prompts).toBe(0)
+    }),
+  )
 
-  test("salvages partial text for assistant output errors", async () => {
-    const response = '{"verdict":"concerns","findings":[],"unmappedNotes":[]}'
+  it.effect("salvages partial text for assistant output errors", () =>
+    Effect.gen(function* () {
+      const response = '{"verdict":"concerns","findings":[],"unmappedNotes":[]}'
 
-    const result = await Effect.runPromise(
-      decodePromptResult({
+      const result = yield* decodePromptResult({
         sessionId: "ses_123",
         latest: assistantMessage({
           content: [{ type: "text", text: response }],
@@ -361,102 +357,102 @@ describe("opencode", () => {
         structured: undefined,
         idle: idleMessage({ outcome: "failed" }),
         usage,
-      }),
-    )
+      })
 
-    expect(result).toEqual({
-      response,
-      sessionId: "ses_123",
-      usage,
-      modelError: {
-        name: "provider.output-length",
-        message: "Output limit reached",
-      },
-    })
-  })
+      expect(result).toEqual({
+        response,
+        sessionId: "ses_123",
+        usage,
+        modelError: {
+          name: "provider.output-length",
+          message: "Output limit reached",
+        },
+      })
+    }),
+  )
 
-  test("keeps a submitted result when a later model call fails", async () => {
-    const structured = { verdict: "pass", findings: [], unmappedNotes: [] }
-    const error = { type: "provider.invalid-request", message: "Context too long" }
+  it.effect("keeps a submitted result when a later model call fails", () =>
+    Effect.gen(function* () {
+      const structured = { verdict: "pass", findings: [], unmappedNotes: [] }
+      const error = { type: "provider.invalid-request", message: "Context too long" }
 
-    const result = await Effect.runPromise(
-      decodePromptResult({
+      const result = yield* decodePromptResult({
         sessionId: "ses_456",
         latest: assistantMessage({ error }),
         structured,
         idle: idleMessage({ outcome: "failed", error }),
         usage,
-      }),
-    )
+      })
 
-    expect(result).toEqual({
-      response: "",
-      structured,
-      sessionId: "ses_456",
-      usage,
-      modelError: { name: error.type, message: error.message },
-    })
-  })
+      expect(result).toEqual({
+        response: "",
+        structured,
+        sessionId: "ses_456",
+        usage,
+        modelError: { name: error.type, message: error.message },
+      })
+    }),
+  )
 
-  test("fails turns that end without a usable payload", async () => {
-    const error = {
-      type: "provider.auth",
-      message: "Provider request failed.",
-      response: { body: "echoed-request-secret" },
-    }
+  it.effect("fails turns that end without a usable payload", () =>
+    Effect.gen(function* () {
+      const error = {
+        type: "provider.auth",
+        message: "Provider request failed.",
+        response: { body: "echoed-request-secret" },
+      }
 
-    const failure = await Effect.runPromise(
-      decodePromptResult({
+      const failure = yield* decodePromptResult({
         sessionId: "ses_789",
         latest: undefined,
         structured: undefined,
         idle: idleMessage({ outcome: "failed", error }),
         usage,
-      }).pipe(Effect.flip),
-    )
+      }).pipe(Effect.flip)
 
-    expect(failure).toBeInstanceOf(OpenCodeOutputError)
-    expect(JSON.stringify(failure)).toContain("Provider request failed.")
-    expect(JSON.stringify(failure)).not.toContain("echoed-request-secret")
-  })
+      expect(failure._tag).toBe("@open-azdo/core/OpenCodeOutputError")
+      expect(JSON.stringify(failure)).toContain("Provider request failed.")
+      expect(JSON.stringify(failure)).not.toContain("echoed-request-secret")
+    }),
+  )
 
-  test("fails interrupted turns that end without a usable payload", async () => {
-    const failure = await Effect.runPromise(
-      decodePromptResult({
+  it.effect("fails interrupted turns that end without a usable payload", () =>
+    Effect.gen(function* () {
+      const failure = yield* decodePromptResult({
         sessionId: "ses_789",
         latest: undefined,
         structured: undefined,
         idle: idleMessage({ outcome: "interrupted" }),
         usage,
-      }).pipe(Effect.flip),
-    )
+      }).pipe(Effect.flip)
 
-    expect(failure).toBeInstanceOf(OpenCodeInvocationError)
-  })
+      expect(failure._tag).toBe("@open-azdo/core/OpenCodeInvocationError")
+    }),
+  )
 
-  test("aborts the event subscription when acquisition is interrupted", async () => {
-    let capturedSignal: AbortSignal | undefined
+  it.effect("aborts the event subscription when acquisition is interrupted", () =>
+    Effect.gen(function* () {
+      let capturedSignal: AbortSignal | undefined
 
-    const fiber = Effect.runFork(
-      subscribeToOpenCodeEvents({
+      const fiber = yield* subscribeToOpenCodeEvents({
         client: makeEventClient((options) => {
           capturedSignal = options?.signal
 
           return { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => undefined) }) }
         }),
         lifetime: new AbortController().signal,
-      }),
-    )
+      }).pipe(Effect.forkChild)
 
-    await Effect.runPromise(Effect.yieldNow.pipe(Effect.andThen(Fiber.interrupt(fiber))))
+      yield* Effect.yieldNow
+      yield* Fiber.interrupt(fiber)
 
-    expect(capturedSignal?.aborted).toBe(true)
-  })
+      expect(capturedSignal?.aborted).toBe(true)
+    }),
+  )
 
-  test("continues without progress when the event stream never connects", async () => {
-    let capturedSignal: AbortSignal | undefined
-
-    const program = Effect.gen(function* () {
+  it.effect("continues without progress when the event stream never connects", () =>
+    Effect.gen(function* () {
+      let capturedSignal: AbortSignal | undefined
       const subscribed = yield* Deferred.make<void>()
 
       const fiber = yield* withOpenCodeProgressSubscription(
@@ -476,23 +472,21 @@ describe("opencode", () => {
       yield* Effect.yieldNow
       yield* TestClock.adjust("5 seconds")
 
-      return yield* Fiber.join(fiber)
-    })
+      const output = yield* Fiber.join(fiber)
 
-    const output = await Effect.runPromise(program.pipe(Effect.provide(TestClock.layer()), withSilentLogs))
+      expect(output).toBe("prompted")
+      expect(capturedSignal?.aborted).toBe(true)
+    }).pipe(withSilentLogs),
+  )
 
-    expect(output).toBe("prompted")
-    expect(capturedSignal?.aborted).toBe(true)
-  })
+  it.effect("cleans up the progress subscription without logging abort warnings", () =>
+    Effect.gen(function* () {
+      let capturedSignal: AbortSignal | undefined
+      let streamClosed = false
+      const streamStarted = Promise.withResolvers<void>()
+      const streamSettled = Promise.withResolvers<void>()
 
-  test("cleans up the progress subscription without logging abort warnings", async () => {
-    let capturedSignal: AbortSignal | undefined
-    let streamClosed = false
-    const streamStarted = Promise.withResolvers<void>()
-    const streamSettled = Promise.withResolvers<void>()
-
-    const output = await Effect.runPromise(
-      collectEffectConsole(
+      const output = yield* collectEffectConsole(
         withOpenCodeProgressSubscription(
           {
             client: makeEventClient((options) => {
@@ -527,35 +521,37 @@ describe("opencode", () => {
           },
           Effect.tryPromise(() => streamStarted.promise).pipe(Effect.as("done")),
         ),
-      ),
-    )
+      )
 
-    await streamSettled.promise
+      yield* Effect.promise(() => streamSettled.promise)
 
-    expect(output.value).toBe("done")
-    expect(capturedSignal?.aborted).toBe(true)
-    expect(streamClosed).toBe(true)
-    expect(
-      output.errorLines.some((line) =>
-        String(line).includes("OpenCode event stream failed. Continuing without live progress updates."),
-      ),
-    ).toBe(false)
-  })
+      expect(output.value).toBe("done")
+      expect(capturedSignal?.aborted).toBe(true)
+      expect(streamClosed).toBe(true)
+      expect(
+        output.errorLines.some((line) =>
+          String(line).includes("OpenCode event stream failed. Continuing without live progress updates."),
+        ),
+      ).toBe(false)
+    }),
+  )
 
-  test("filters progress events to the active session", async () => {
-    const logs = await collectProgressLogs(
-      makeEventStream([
-        executionStarted("ses_other"),
-        executionStarted("ses_target"),
-        toolStarted("ses_other", "call_other", "shell"),
-        toolCalled("ses_other", "call_other", { command: "echo ignored" }),
-      ]),
-    )
+  it.effect("filters progress events to the active session", () =>
+    Effect.gen(function* () {
+      const logs = yield* collectProgressLogs(
+        makeEventStream([
+          executionStarted("ses_other"),
+          executionStarted("ses_target"),
+          toolStarted("ses_other", "call_other", "shell"),
+          toolCalled("ses_other", "call_other", { command: "echo ignored" }),
+        ]),
+      )
 
-    expect(logs.map((log) => log.message)).toEqual(["OpenCode assistant is working."])
-  })
+      expect(logs.map((log) => log.message)).toEqual(["OpenCode assistant is working."])
+    }),
+  )
 
-  test("dedupes repeated retry attempts", () => {
+  it("dedupes repeated retry attempts", () => {
     const logs = reduceProgressLogs([
       retryScheduled("ses_target", 1),
       retryScheduled("ses_target", 1),
@@ -576,7 +572,7 @@ describe("opencode", () => {
     ])
   })
 
-  test("summarizes tool progress without raw tool output", () => {
+  it("summarizes tool progress without raw tool output", () => {
     const logs = reduceProgressLogs([
       toolStarted("ses_target", "call_1", "shell"),
       toolCalled("ses_target", "call_1", { command: "git diff HEAD~1 HEAD" }),
@@ -590,7 +586,7 @@ describe("opencode", () => {
     expect(String(logs[2]?.fields?.error).length).toBeLessThan(300)
   })
 
-  test("summarizes session errors", () => {
+  it("summarizes session errors", () => {
     const logs = reduceProgressLogs([executionFailed("ses_target", "provider.auth", "Invalid API key")])
 
     expect(logs).toEqual([
@@ -602,16 +598,18 @@ describe("opencode", () => {
     ])
   })
 
-  test("downgrades event stream failures to a warning", async () => {
-    const logs = await collectProgressLogs(
-      makeEventStream([], {
-        failWith: new Error("stream broke"),
-      }),
-    )
+  it.effect("downgrades event stream failures to a warning", () =>
+    Effect.gen(function* () {
+      const logs = yield* collectProgressLogs(
+        makeEventStream([], {
+          failWith: new Error("stream broke"),
+        }),
+      )
 
-    expect(logs.map((entry) => entry.message)).toEqual([
-      "OpenCode event stream failed. Continuing without live progress updates.",
-    ])
-    expect(logs[0]?.annotations?.detail).toEqual(expect.stringContaining("stream broke"))
-  })
+      expect(logs.map((entry) => entry.message)).toEqual([
+        "OpenCode event stream failed. Continuing without live progress updates.",
+      ])
+      expect(logs[0]?.annotations?.detail).toEqual(expect.stringContaining("stream broke"))
+    }),
+  )
 })

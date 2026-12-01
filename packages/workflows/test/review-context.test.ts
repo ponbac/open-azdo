@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "vitest"
 
 import { CommentId, ThreadId, WorkItemId, type ExistingThread } from "@open-azdo/azdo/schemas"
 import { type PullRequestDiff } from "@open-azdo/core/git"

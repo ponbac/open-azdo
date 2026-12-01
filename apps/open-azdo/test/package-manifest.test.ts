@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "vitest"
 
 import packageManifest from "../package.json"
 
@@ -7,7 +7,7 @@ describe("package manifest", () => {
     const runtimeDependencies = packageManifest.dependencies ?? {}
 
     for (const version of Object.values(runtimeDependencies)) {
-      expect(version.startsWith("workspace:")).toBeFalse()
+      expect(version.startsWith("workspace:")).toBe(false)
     }
   })
 })

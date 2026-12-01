@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 
 import { ThreadId } from "@open-azdo/azdo/schemas"
@@ -6,35 +6,37 @@ import { ThreadId } from "@open-azdo/azdo/schemas"
 import { decodeReviewResult } from "../src/review/ReviewOutput"
 
 describe("review output", () => {
-  test.each([
-    ["back\\slash.ts", 2, "back\\slash.ts"],
-    ["back/slash.ts", 3, "back/slash.ts"],
-    [".\\ordinary\\file.ts", 4, "ordinary/file.ts"],
-  ] as const)("maps %s to its exact Git path before trying separator aliases", async (filePath, line, expectedPath) => {
-    const result = await Effect.runPromise(
-      decodeReviewResult(
-        {
-          verdict: "concerns",
-          findings: [{ severity: "high", confidence: "high", title: "Finding", body: "Body", filePath, line }],
-          resolvedManagedFindingIds: [],
-          unmappedNotes: [],
-        },
-        new Map([
-          ["back\\slash.ts", new Set([2])],
-          ["back/slash.ts", new Set([3])],
-          ["ordinary/file.ts", new Set([4])],
-        ]),
-      ),
-    )
+  it.effect.each([
+    { filePath: "back\\slash.ts", line: 2, expectedPath: "back\\slash.ts" },
+    { filePath: "back/slash.ts", line: 3, expectedPath: "back/slash.ts" },
+    { filePath: ".\\ordinary\\file.ts", line: 4, expectedPath: "ordinary/file.ts" },
+  ] as const)(
+    "maps $filePath to its exact Git path before trying separator aliases",
+    ({ filePath, line, expectedPath }) =>
+      Effect.gen(function* () {
+        const result = yield* decodeReviewResult(
+          {
+            verdict: "concerns",
+            findings: [{ severity: "high", confidence: "high", title: "Finding", body: "Body", filePath, line }],
+            resolvedManagedFindingIds: [],
+            unmappedNotes: [],
+          },
+          new Map([
+            ["back\\slash.ts", new Set([2])],
+            ["back/slash.ts", new Set([3])],
+            ["ordinary/file.ts", new Set([4])],
+          ]),
+        )
 
-    expect(result.inlineFindings.map((finding) => finding.filePath)).toEqual([expectedPath])
-    expect(result.findings.map((finding) => finding.filePath)).toEqual([expectedPath])
-    expect(result.summaryOnlyFindings).toEqual([])
-  })
+        expect(result.inlineFindings.map((finding) => finding.filePath)).toEqual([expectedPath])
+        expect(result.findings.map((finding) => finding.filePath)).toEqual([expectedPath])
+        expect(result.summaryOnlyFindings).toEqual([])
+      }),
+  )
 
-  test("rejects invalid severities", async () => {
-    const exit = await Effect.runPromiseExit(
-      decodeReviewResult(
+  it.effect("rejects invalid severities", () =>
+    Effect.gen(function* () {
+      const failure = yield* decodeReviewResult(
         {
           verdict: "concerns",
           findings: [
@@ -51,15 +53,15 @@ describe("review output", () => {
           unmappedNotes: [],
         },
         new Map([["src/example.ts", new Set([2])]]),
-      ),
-    )
+      ).pipe(Effect.flip)
 
-    expect(exit._tag).toBe("Failure")
-  })
+      expect(failure._tag).toBe("@open-azdo/workflows/ReviewOutputValidationError")
+    }),
+  )
 
-  test("keeps low-confidence findings in the summary only", async () => {
-    const result = await Effect.runPromise(
-      decodeReviewResult(
+  it.effect("keeps low-confidence findings in the summary only", () =>
+    Effect.gen(function* () {
+      const result = yield* decodeReviewResult(
         {
           verdict: "concerns",
           findings: [
@@ -76,16 +78,16 @@ describe("review output", () => {
           unmappedNotes: [],
         },
         new Map([["src/example.ts", new Set([2])]]),
-      ),
-    )
+      )
 
-    expect(result.inlineFindings).toHaveLength(0)
-    expect(result.summaryOnlyFindings).toHaveLength(1)
-  })
+      expect(result.inlineFindings).toHaveLength(0)
+      expect(result.summaryOnlyFindings).toHaveLength(1)
+    }),
+  )
 
-  test("keeps follow-up findings outside the scoped diff out of inline comments", async () => {
-    const result = await Effect.runPromise(
-      decodeReviewResult(
+  it.effect("keeps follow-up findings outside the scoped diff out of inline comments", () =>
+    Effect.gen(function* () {
+      const result = yield* decodeReviewResult(
         {
           verdict: "concerns",
           findings: [
@@ -102,18 +104,18 @@ describe("review output", () => {
           unmappedNotes: [],
         },
         new Map([["src/example.ts", new Set([10])]]),
-      ),
-    )
+      )
 
-    expect(result.inlineFindings).toHaveLength(0)
-    expect(result.summaryOnlyFindings).toHaveLength(1)
-    expect(result.unmappedNotes).toEqual([])
-    expect(result.summaryOnlyFindings[0]?.body).toBe("Body")
-  })
+      expect(result.inlineFindings).toHaveLength(0)
+      expect(result.summaryOnlyFindings).toHaveLength(1)
+      expect(result.unmappedNotes).toEqual([])
+      expect(result.summaryOnlyFindings[0]?.body).toBe("Body")
+    }),
+  )
 
-  test("trims and drops blank unmapped notes during normalization", async () => {
-    const result = await Effect.runPromise(
-      decodeReviewResult(
+  it.effect("trims and drops blank unmapped notes during normalization", () =>
+    Effect.gen(function* () {
+      const result = yield* decodeReviewResult(
         {
           verdict: "concerns",
           findings: [],
@@ -121,15 +123,15 @@ describe("review output", () => {
           unmappedNotes: ["  Needs follow-up  ", " ", ""],
         },
         new Map(),
-      ),
-    )
+      )
 
-    expect(result.unmappedNotes).toEqual(["Needs follow-up"])
-  })
+      expect(result.unmappedNotes).toEqual(["Needs follow-up"])
+    }),
+  )
 
-  test("drops unknown, duplicate, and conflicting reconciliation ids conservatively", async () => {
-    const result = await Effect.runPromise(
-      decodeReviewResult(
+  it.effect("drops unknown, duplicate, and conflicting reconciliation ids conservatively", () =>
+    Effect.gen(function* () {
+      const result = yield* decodeReviewResult(
         {
           verdict: "concerns",
           findings: [
@@ -166,12 +168,12 @@ describe("review output", () => {
         },
         new Map([["src/example.ts", new Set([2, 3, 4])]]),
         new Set([ThreadId.make(7), ThreadId.make(8)]),
-      ),
-    )
+      )
 
-    expect(result.findings[0]?.managedFindingId).toBe(ThreadId.make(7))
-    expect(result.findings[1]?.managedFindingId).toBeUndefined()
-    expect(result.findings[2]?.managedFindingId).toBeUndefined()
-    expect(result.resolvedManagedFindingIds).toEqual([ThreadId.make(8)])
-  })
+      expect(result.findings[0]?.managedFindingId).toBe(ThreadId.make(7))
+      expect(result.findings[1]?.managedFindingId).toBeUndefined()
+      expect(result.findings[2]?.managedFindingId).toBeUndefined()
+      expect(result.resolvedManagedFindingIds).toEqual([ThreadId.make(8)])
+    }),
+  )
 })

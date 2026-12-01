@@ -199,7 +199,7 @@ export const makeOpenCodeRunRequest = (overrides: Partial<OpenCodeRunRequest> = 
   ...overrides,
 })
 
-const runGit = (cwd: string, args: ReadonlyArray<string>) => {
+export const runGit = (cwd: string, args: ReadonlyArray<string>) => {
   const result = spawnSync("git", [...args], {
     cwd,
     encoding: "utf8",

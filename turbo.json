@@ -18,7 +18,14 @@
     },
     "test": {
       "dependsOn": ["^test"],
-      "inputs": ["$TURBO_DEFAULT$", "!.turbo/**", "!dist/**", "!coverage/**", "!tsconfig.tsbuildinfo"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vitest.config.ts",
+        "!.turbo/**",
+        "!dist/**",
+        "!coverage/**",
+        "!tsconfig.tsbuildinfo"
+      ],
       "outputs": []
     }
   }

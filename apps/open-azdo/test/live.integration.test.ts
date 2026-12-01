@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "vitest"
 import { Option, Schema } from "effect"
 import * as Duration from "effect/Duration"
 
@@ -40,7 +40,7 @@ const resolveLiveTimeout = () => {
 
 const LIVE_TEST_TIMEOUT_MS = Duration.toMillis(resolveLiveTimeout()) + Duration.toMillis(LIVE_TEST_BUFFER)
 
-describe.if(hasLiveConfig)("sandbox live integration", () => {
+describe.runIf(hasLiveConfig)("sandbox live integration", () => {
   test(
     "captures a real PR into a sanitized sandbox artifact",
     async () => {
@@ -52,7 +52,7 @@ describe.if(hasLiveConfig)("sandbox live integration", () => {
       const processResult = Bun.spawnSync(
         ["bun", "run", "./bin/open-azdo.ts", "sandbox", "capture", "--output", output],
         {
-          cwd: import.meta.dir.replace(/\/test$/, ""),
+          cwd: import.meta.dirname.replace(/\/test$/, ""),
           env: process.env,
           stdout: "pipe",
           stderr: "pipe",

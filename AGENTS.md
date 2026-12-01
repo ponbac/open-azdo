@@ -41,10 +41,16 @@
 
 # Live Validation
 
-- Opt-in real-environment validation is available through `bun run sandbox:capture` and `bun test ./apps/open-azdo/test/live.integration.test.ts` with `.env.integration.local` loaded.
+- Opt-in real-environment validation is available through `bun run sandbox:capture` and `bun run test:integration` (both load `.env.integration.local`).
 - The sandbox app can be used to inspect a real captured review locally on `http://127.0.0.1:4317`.
 - Pipeline examples use OpenCode `2.2.3` with `openai/gpt-5.4-mini`.
-- `OPEN_AZDO_OPENCODE_BIN=/path/to/opencode bun test --cwd packages/workflows test/opencode-v2.integration.test.ts` checks V2 protocol compatibility against a real binary and a local mock provider. Run it after changing the OpenCode pin or runtime adapter; the default suite skips it.
+- `OPEN_AZDO_OPENCODE_BIN=/path/to/opencode bun run --cwd packages/workflows test test/opencode-v2.integration.test.ts` checks V2 protocol compatibility against a real binary and a local mock provider. Run it after changing the OpenCode pin or runtime adapter; the default suite skips it.
+
+# Test Policy
+
+- Every test runs on Vitest, and the workspace `test` scripts start it with `bun --bun` so workers run on Bun. Plain `vitest` or `npx vitest` starts Node workers, where the Bun-only APIs are missing.
+- Write Effect tests as `it.effect` from `@effect/vitest`. Use `it.live` only when the test needs the real clock, such as one that spawns a process.
+- Assert failures by `_tag` through `Effect.flip` or `Effect.exit`.
 
 # TypeScript Tooling Policy
 

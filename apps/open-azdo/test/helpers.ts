@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -167,6 +167,12 @@ export const makeFetchMock = (handler: (url: string, init?: RequestInit) => Resp
 }
 
 export const createTempDir = async (prefix: string) => mkdtemp(join(tmpdir(), prefix))
+
+/** Acquires a temporary fixture repository and deletes it when the surrounding Effect scope closes. */
+export const withTempRepo = <T extends { readonly repoDir: string }>(create: () => Promise<T>) =>
+  Effect.acquireRelease(Effect.promise(create), (repo) =>
+    Effect.promise(() => rm(repo.repoDir, { recursive: true, force: true })),
+  )
 
 export const createFixtureRepo = async (featureContent = "export const value = 2\nexport const next = 3\n") => {
   const repoDir = await createTempDir("open-azdo-repo-")
