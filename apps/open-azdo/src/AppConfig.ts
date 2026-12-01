@@ -1,10 +1,12 @@
 import { Config, Effect, Layer, Option, Redacted, Schema, Context } from "effect"
 
+import { type CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "@open-azdo/azdo/schemas"
+
 import { ConfigError } from "./errors"
 import { resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
-const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
 export const ModelId = NonEmptyString.pipe(Schema.brand("ModelId"))
 
 export type ModelId = typeof ModelId.Type
@@ -12,14 +14,6 @@ export type ModelId = typeof ModelId.Type
 export const WorkspacePath = NonEmptyString.pipe(Schema.brand("WorkspacePath"))
 
 export type WorkspacePath = typeof WorkspacePath.Type
-
-export const CollectionUrl = NonEmptyString.pipe(Schema.brand("CollectionUrl"))
-
-export type CollectionUrl = typeof CollectionUrl.Type
-
-export const PullRequestId = PositiveInt.pipe(Schema.brand("PullRequestId"))
-
-export type PullRequestId = typeof PullRequestId.Type
 
 export const AgentName = NonEmptyString.pipe(Schema.brand("AgentName"))
 
@@ -56,11 +50,11 @@ const AppConfigSchema = Schema.Struct({
   opencodeVariant: Schema.optionalKey(NonEmptyString),
   opencodeTimeout: Schema.Duration,
   workspace: WorkspacePath,
-  organization: NonEmptyString,
-  project: NonEmptyString,
-  repositoryId: NonEmptyString,
+  organization: OrganizationName,
+  project: ProjectName,
+  repositoryId: RepositoryId,
   pullRequestId: PullRequestId,
-  collectionUrl: CollectionUrl,
+  collectionUrl: NonEmptyString,
   agent: AgentName,
   promptFile: Schema.optionalKey(NonEmptyString),
   dryRun: Schema.Boolean,
@@ -75,7 +69,9 @@ const AppConfigSchema = Schema.Struct({
 })
 
 /** Validated review settings consumed by the workflow. */
-export interface ReviewSettings extends Schema.Schema.Type<typeof AppConfigSchema> {}
+export interface ReviewSettings extends Omit<typeof AppConfigSchema.Type, "collectionUrl"> {
+  readonly collectionUrl: CollectionUrl
+}
 
 export class AppConfig extends Context.Service<AppConfig, ReviewSettings>()("open-azdo/config/AppConfig") {}
 
@@ -183,13 +179,13 @@ const resolveAppConfig = Effect.gen(function* () {
         new ConfigError({
           message: "Invalid CLI flags or environment configuration.",
           issues: [String(error)],
+          cause: error,
         }),
     ),
   )
 
-  yield* validateCollectionUrl(decoded.collectionUrl)
-
-  return decoded
+  // Validated after the merged settings so a missing setting is still reported before a malformed URL.
+  return { ...decoded, collectionUrl: yield* validateCollectionUrl(decoded.collectionUrl) }
 })
 
 /** Decode review settings from the contextual command input and active configuration provider. */

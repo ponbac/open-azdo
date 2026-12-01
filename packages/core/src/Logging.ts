@@ -1,8 +1,9 @@
-import { Array as EffectArray, Effect, Layer, Predicate, Redacted, type Schema } from "effect"
+import { Array as EffectArray, Cause, Effect, Layer, Predicate, Redacted, type Schema } from "effect"
 import * as Logger from "effect/Logger"
 
 const REDACTED = "<redacted>"
 const DEFAULT_PREVIEW_LENGTH = 400
+const OPEN_AZDO_ERROR_PREFIX = "@open-azdo/"
 
 const SECRET_STRING_PATTERNS = [
   /authorization:\s*(?:basic|bearer)\s+[^\s"']+/gi,
@@ -46,7 +47,7 @@ export function sanitizeForLog(value: LogValue): Schema.Json | undefined {
     return REDACTED
   }
 
-  if (value instanceof Error) {
+  if (Predicate.isError(value)) {
     return {
       name: sanitizeString(value.name),
       message: sanitizeString(value.message),
@@ -91,6 +92,20 @@ export const truncateForLog = (value: string, maxLength = DEFAULT_PREVIEW_LENGTH
 
   return `${value.slice(0, maxLength)}... [truncated ${value.length - maxLength} chars]`
 }
+
+/**
+ * Renders a cause for CLI and workflow failure logs. Works like `Cause.pretty`, except that errors with an
+ * `@open-azdo/<area>/<Name>` tag keep their short public name and omit the retained `cause`, which may hold
+ * remote output that pipeline logs have never shown. Stack frames are kept.
+ */
+export const formatFailureCause = <E>(cause: Cause.Cause<E>): string =>
+  Cause.prettyErrors(cause)
+    .map((error) =>
+      error.name.startsWith(OPEN_AZDO_ERROR_PREFIX) && error.stack !== undefined
+        ? error.stack.replace(error.name, error.name.slice(error.name.lastIndexOf("/") + 1))
+        : Cause.pretty(Cause.die(error)),
+    )
+    .join("\n")
 
 /** Emits colorized human-readable operational logs on stderr, leaving stdout for command results. */
 export const PrettyLoggerLayer = Logger.layer([Logger.consolePretty({ colors: true, mode: "tty" })]).pipe(

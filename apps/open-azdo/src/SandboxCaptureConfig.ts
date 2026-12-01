@@ -3,12 +3,14 @@ import { dirname, join, parse, resolve } from "node:path"
 
 import { Config, Effect, Layer, Option, Redacted, Schema, Context } from "effect"
 
+import { CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "@open-azdo/azdo/schemas"
+
 import { ConfigError } from "./errors"
 import { resolveOpenCodeTimeout, validateCollectionUrl } from "./ConfigParsing"
 import { inferOrganizationFromCollectionUrl } from "./AppConfig"
 
 const NonEmptyString = Schema.String.check(Schema.isMinLength(1))
-const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+const isConfigError = Schema.is(ConfigError)
 
 export type SandboxCaptureCliInput = {
   readonly model: Option.Option<string>
@@ -35,11 +37,11 @@ const SandboxCaptureConfigSchema = Schema.Struct({
   opencodeVariant: Schema.optionalKey(NonEmptyString),
   opencodeTimeout: Schema.Duration,
   workspace: Schema.optionalKey(NonEmptyString),
-  organization: NonEmptyString,
-  project: NonEmptyString,
-  repositoryId: NonEmptyString,
-  pullRequestId: PositiveInt,
-  collectionUrl: NonEmptyString,
+  organization: OrganizationName,
+  project: ProjectName,
+  repositoryId: RepositoryId,
+  pullRequestId: PullRequestId,
+  collectionUrl: CollectionUrl,
   output: NonEmptyString,
   json: Schema.Boolean,
   accessToken: Schema.Redacted(NonEmptyString),
@@ -162,47 +164,43 @@ const resolveSandboxCaptureConfig = Effect.gen(function* () {
   const resolvedRepositoryId = yield* requireString(repositoryId, "OPEN_AZDO_LIVE_REPOSITORY_ID")
   const resolvedCollectionUrl = yield* requireString(collectionUrl, "OPEN_AZDO_LIVE_COLLECTION_URL")
 
-  let config: SandboxCaptureSettings = {
-    command: "sandbox-capture" as const,
-    model,
-    opencodeTimeout,
-    organization: resolvedOrganization,
-    project: resolvedProject,
-    repositoryId: resolvedRepositoryId,
-    pullRequestId: resolvedPullRequestId,
-    collectionUrl: resolvedCollectionUrl,
-    output:
-      optionalNonBlankString(input.output) ??
-      env.output ??
-      defaultOutputPath({
-        organization: resolvedOrganization,
-        project: resolvedProject,
-        pullRequestId: resolvedPullRequestId,
-      }),
-    json: input.json,
-    accessToken: Redacted.make(
-      yield* requireString(env.accessToken ?? env.systemAccessToken, "OPEN_AZDO_LIVE_ACCESS_TOKEN"),
-    ),
-  }
+  const rawConfig = Object.fromEntries(
+    Object.entries({
+      command: "sandbox-capture" as const,
+      model,
+      opencodeVariant,
+      opencodeTimeout,
+      workspace,
+      organization: resolvedOrganization,
+      project: resolvedProject,
+      repositoryId: resolvedRepositoryId,
+      pullRequestId: resolvedPullRequestId,
+      output:
+        optionalNonBlankString(input.output) ??
+        env.output ??
+        defaultOutputPath({
+          organization: resolvedOrganization,
+          project: resolvedProject,
+          pullRequestId: resolvedPullRequestId,
+        }),
+      json: input.json,
+      accessToken: Redacted.make(
+        yield* requireString(env.accessToken ?? env.systemAccessToken, "OPEN_AZDO_LIVE_ACCESS_TOKEN"),
+      ),
+      // Validated last so missing settings are still reported before a malformed URL.
+      collectionUrl: yield* validateCollectionUrl(resolvedCollectionUrl),
+    }).filter(([, value]) => value !== undefined),
+  )
 
-  if (opencodeVariant) {
-    config = { ...config, opencodeVariant }
-  }
-
-  if (workspace) {
-    config = { ...config, workspace }
-  }
-
-  yield* validateCollectionUrl(config.collectionUrl)
-
-  return yield* Schema.decodeUnknownEffect(SandboxCaptureConfigSchema)(config)
+  return yield* Schema.decodeUnknownEffect(SandboxCaptureConfigSchema)(rawConfig)
 }).pipe(
   Effect.mapError((error) =>
-    error instanceof ConfigError
+    isConfigError(error)
       ? error
       : new ConfigError({
           message: "Invalid sandbox capture configuration.",
           issues: [String(error)],
+          cause: error,
         }),
   ),
 )

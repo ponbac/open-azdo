@@ -1,7 +1,7 @@
 import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 
-import { Effect, Layer, Option, Stream } from "effect"
+import { Effect, Layer, Option, Schema, Stream } from "effect"
 import * as Duration from "effect/Duration"
 
 import { CommandExecutionError } from "../../errors"
@@ -53,15 +53,28 @@ const commandResultLogFields = (
   stderrBytes: result.stderr.length,
 })
 
-const toCommandExecutionError = (input: ExecuteCommandInput, detail: string, stderr = "", exitCode = -1) =>
-  new CommandExecutionError({
+const isCommandExecutionError = Schema.is(CommandExecutionError)
+
+const toCommandExecutionError = (
+  input: ExecuteCommandInput,
+  message: string,
+  detail: string,
+  stderr = "",
+  exitCode = -1,
+  cause?: unknown,
+) => {
+  const base = {
+    message,
     operation: input.operation,
     command: [input.command, ...summarizeArgs(input.args)],
     cwd: input.cwd ?? "",
     detail,
     stderr,
     exitCode,
-  })
+  }
+
+  return cause !== undefined ? new CommandExecutionError({ ...base, cause }) : new CommandExecutionError(base)
+}
 
 /** Collects one process pipe up to its byte budget, reporting overflows through the typed failure channel. */
 const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
@@ -81,6 +94,7 @@ const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
       if (bytes > maxOutputBytes) {
         return yield* toCommandExecutionError(
           input,
+          `${input.operation} ${streamName} exceeded output limit.`,
           `${commandLabel(input)} ${streamName} exceeded ${maxOutputBytes} bytes.`,
           streamName === "stderr" ? text : "",
         )
@@ -90,9 +104,16 @@ const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
     }),
   ).pipe(
     Effect.mapError((error) =>
-      error instanceof CommandExecutionError
+      isCommandExecutionError(error)
         ? error
-        : toCommandExecutionError(input, `Failed while collecting ${streamName}.`, streamName === "stderr" ? text : ""),
+        : toCommandExecutionError(
+            input,
+            `${input.operation} failed while collecting ${streamName}.`,
+            `Failed while collecting ${streamName}.`,
+            streamName === "stderr" ? text : "",
+            -1,
+            error,
+          ),
     ),
   )
 
@@ -134,7 +155,14 @@ const makeProcessRunner = Effect.gen(function* () {
         .spawn(command)
         .pipe(
           Effect.mapError((error) =>
-            toCommandExecutionError(input, `Failed to start ${commandLabel(input)}: ${formatUnknownDetail(error)}`),
+            toCommandExecutionError(
+              input,
+              `${input.operation} failed to start.`,
+              `Failed to start ${commandLabel(input)}: ${formatUnknownDetail(error)}`,
+              "",
+              -1,
+              error,
+            ),
           ),
         )
 
@@ -144,8 +172,15 @@ const makeProcessRunner = Effect.gen(function* () {
           collectOutput(input, handle.stderr, "stderr", maxOutputBytes),
           handle.exitCode.pipe(
             Effect.map((value) => Number(value)),
-            Effect.mapError(() =>
-              toCommandExecutionError(input, `Failed to read exit code for ${commandLabel(input)}.`),
+            Effect.mapError((error) =>
+              toCommandExecutionError(
+                input,
+                `${input.operation} failed to read exit code.`,
+                `Failed to read exit code for ${commandLabel(input)}.`,
+                "",
+                -1,
+                error,
+              ),
             ),
           ),
         ],
@@ -155,6 +190,7 @@ const makeProcessRunner = Effect.gen(function* () {
       if (exitCode !== 0 && !input.allowNonZeroExit) {
         return yield* toCommandExecutionError(
           input,
+          `${input.operation} failed (exit code ${exitCode}).`,
           stderr.trim().length > 0
             ? `${commandLabel(input)} failed: ${truncateForLog(stderr.trim())}`
             : `${commandLabel(input)} failed.`,
@@ -175,7 +211,11 @@ const makeProcessRunner = Effect.gen(function* () {
         Option.match(maybeResult, {
           onNone: () =>
             Effect.fail(
-              toCommandExecutionError(input, `${commandLabel(input)} timed out after ${Duration.format(timeout)}.`),
+              toCommandExecutionError(
+                input,
+                `${input.operation} timed out after ${Duration.format(timeout)}.`,
+                `${commandLabel(input)} timed out after ${Duration.format(timeout)}.`,
+              ),
             ),
           onSome: Effect.succeed,
         }),

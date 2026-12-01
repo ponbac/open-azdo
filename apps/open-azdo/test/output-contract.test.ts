@@ -62,4 +62,53 @@ describe("output contract", () => {
       }),
     )
   })
+
+  test("failing command logs the short public error name without leaking nested causes", () => {
+    const result = spawnSync(
+      "bun",
+      [
+        "run",
+        "./bin/open-azdo.ts",
+        "review",
+        "--json",
+        "--model",
+        "openai/gpt-5.4",
+        "--workspace",
+        "/tmp/workspace",
+        "--organization",
+        "acme",
+        "--project",
+        "project",
+        "--repository-id",
+        "repo-1",
+        "--pull-request-id",
+        "42",
+        "--collection-url",
+        "://nested-cause-sentinel",
+      ],
+      {
+        cwd: resolve(import.meta.dir, ".."),
+        env: {
+          ...process.env,
+          SYSTEM_ACCESSTOKEN: "system-token",
+        },
+        encoding: "utf8",
+      },
+    )
+
+    expect(result.status).toBe(1)
+    expect(result.stdout).toBe("")
+    expect(result.stderr).not.toContain("nested-cause-sentinel")
+    expect(result.stderr).not.toContain("@open-azdo/cli/ConfigError")
+
+    const parsed = JSON.parse(result.stderr.trim())
+    expect(parsed).toEqual(
+      expect.objectContaining({
+        message: "open-azdo failed during startup.",
+        annotations: {
+          cause: expect.stringMatching(/^ConfigError: Invalid Azure DevOps collection URL\.\n {4}at /),
+        },
+      }),
+    )
+  })
 })

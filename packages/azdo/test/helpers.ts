@@ -1,14 +1,21 @@
 import { Redacted } from "effect"
 
-import { createAzureContext } from "@open-azdo/azdo/client"
+import {
+  CollectionUrl,
+  OrganizationName,
+  ProjectName,
+  PullRequestId,
+  RepositoryId,
+  createAzureContext,
+} from "@open-azdo/azdo/client"
 
 export const makeAzureContext = () =>
   createAzureContext({
-    organization: "acme",
-    project: "project",
-    collectionUrl: "https://dev.azure.com/acme",
-    repositoryId: "repo-1",
-    pullRequestId: 42,
+    organization: OrganizationName.make("acme"),
+    project: ProjectName.make("project"),
+    collectionUrl: CollectionUrl.make("https://dev.azure.com/acme"),
+    repositoryId: RepositoryId.make("repo-1"),
+    pullRequestId: PullRequestId.make(42),
     buildId: "99",
     buildNumber: "99",
     targetBranch: "refs/heads/main",

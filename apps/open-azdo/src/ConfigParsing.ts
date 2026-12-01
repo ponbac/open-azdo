@@ -1,16 +1,21 @@
 import { Effect, Schema } from "effect"
 import * as Duration from "effect/Duration"
 
+import { CollectionUrl } from "@open-azdo/azdo/schemas"
+
 import { ConfigError } from "./errors"
 
 const DEFAULT_OPENCODE_TIMEOUT = Duration.minutes(10)
 const BARE_DURATION_REGEXP = /^-?\d+(?:\.\d+)?$/
 
-const invalidOpenCodeTimeout = (value: string, issue: string) =>
-  new ConfigError({
+const invalidOpenCodeTimeout = (value: string, issue: string, cause?: unknown) => {
+  const base = {
     message: "Invalid OpenCode timeout.",
     issues: [`${issue} Received ${JSON.stringify(value)}.`, 'Use values like "300 seconds" or "5 minutes".'],
-  })
+  }
+
+  return cause !== undefined ? new ConfigError({ ...base, cause }) : new ConfigError(base)
+}
 
 /** Parse the shared finite, positive timeout policy, defaulting only when absent. */
 export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTimeout")(function* (
@@ -31,8 +36,8 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
   }
 
   const duration = yield* Schema.decodeUnknownEffect(Schema.DurationFromString)(trimmed).pipe(
-    Effect.mapError(() =>
-      invalidOpenCodeTimeout(value, "Timeout must use Effect duration syntax with an explicit unit."),
+    Effect.mapError((cause) =>
+      invalidOpenCodeTimeout(value, "Timeout must use Effect duration syntax with an explicit unit.", cause),
     ),
   )
 
@@ -47,19 +52,15 @@ export const resolveOpenCodeTimeout = Effect.fn("ConfigParsing.resolveOpenCodeTi
   return duration
 })
 
-/** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client. */
+/** Reject malformed collection URLs and protocols unsupported by the Azure HTTP client, branding the URL as configured. */
 export const validateCollectionUrl = (collectionUrl: string) =>
-  Effect.try({
-    try: () => {
-      const url = new URL(collectionUrl)
-
-      if (!/^https?:$/.test(url.protocol)) {
-        throw new Error("Collection URL must use http or https.")
-      }
-    },
-    catch: (error) =>
-      new ConfigError({
-        message: "Invalid Azure DevOps collection URL.",
-        issues: [String(error)],
-      }),
-  })
+  Schema.decodeUnknownEffect(CollectionUrl)(collectionUrl).pipe(
+    Effect.mapError(
+      (error) =>
+        new ConfigError({
+          message: "Invalid Azure DevOps collection URL.",
+          issues: [String(error)],
+          cause: error,
+        }),
+    ),
+  )

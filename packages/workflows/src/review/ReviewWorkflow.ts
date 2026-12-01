@@ -2,12 +2,12 @@ import { jsonrepair } from "jsonrepair"
 
 import * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
-import { Cause, Effect, Exit, Option, Schema, type Redacted } from "effect"
+import { Cause, DateTime, Effect, Exit, Option, Schema, type Redacted } from "effect"
 import type * as Duration from "effect/Duration"
 
 import { type AzureContext, buildBuildLink, createAzureContext } from "@open-azdo/azdo/context"
 import { AzureDevOpsClient, type PullRequestMetadata, type PullRequestWorkItem } from "@open-azdo/azdo/client"
-import type { ExistingThread } from "@open-azdo/azdo/schemas"
+import type { ExistingThread, IdentityId, ThreadId } from "@open-azdo/azdo/schemas"
 import {
   hasTargetMergeCommitInRange,
   isAncestor,
@@ -16,7 +16,7 @@ import {
   resolveReviewedSourceCommit,
   type PullRequestDiff,
 } from "@open-azdo/core/git"
-import { logError, logInfo } from "@open-azdo/core/logging"
+import { formatFailureCause, logError, logInfo } from "@open-azdo/core/logging"
 import { OpenCodeOutputError } from "@open-azdo/core/errors"
 import { OpenCodeRunner, type OpenCodeRunResult, type OpenCodeRunUsage } from "@open-azdo/core/opencode"
 
@@ -108,7 +108,7 @@ export type PlannedReviewWorkflow = {
   readonly summaryState: ManagedReviewState
   readonly summaryContent: string
   readonly inlineFindings: ReadonlyArray<ReviewFinding>
-  readonly resolvedManagedFindingIds: ReadonlyArray<number>
+  readonly resolvedManagedFindingIds: ReadonlyArray<ThreadId>
   readonly actions: ReturnType<typeof reconcileThreads>
   readonly reviewMode: ReviewMode
   readonly output: ReviewWorkflowOutput
@@ -328,7 +328,7 @@ const decodeStructuredReviewResult = Effect.fn("ReviewWorkflow.decodeReviewResul
 }: {
   readonly openCodeResult: OpenCodeRunResult
   readonly changedLinesByFile: Map<string, Set<number>>
-  readonly managedFindingCandidateIds: ReadonlySet<number>
+  readonly managedFindingCandidateIds: ReadonlySet<ThreadId>
 }) {
   const decoded = yield* decodeModelOutput(openCodeResult, (payload) =>
     decodeReviewResult(payload, changedLinesByFile, managedFindingCandidateIds),
@@ -537,12 +537,14 @@ const runReviewSummaryPass = ({
 /** Builds a persisted run record while preserving absence for usage and build fields not supplied. */
 const buildReviewHistoryEntry = ({
   reviewedCommit,
+  reviewedAt,
   reviewMode,
   config,
   buildLink,
   usage,
 }: {
   readonly reviewedCommit: string
+  readonly reviewedAt: string
   readonly reviewMode: Exclude<ReviewMode, "skipped">
   readonly config: ReviewWorkflowConfig
   readonly buildLink?: string | undefined
@@ -552,7 +554,7 @@ const buildReviewHistoryEntry = ({
 
   let entry: ReviewHistoryEntry = {
     reviewedCommit,
-    reviewedAt: new Date().toISOString(),
+    reviewedAt,
     reviewMode,
     model: config.model,
   }
@@ -587,6 +589,7 @@ const buildReviewHistoryEntry = ({
 const appendReviewHistoryEntry = ({
   previousSummaryState,
   reviewedCommit,
+  reviewedAt,
   reviewMode,
   config,
   buildLink,
@@ -594,6 +597,7 @@ const appendReviewHistoryEntry = ({
 }: {
   readonly previousSummaryState: ManagedReviewState | undefined
   readonly reviewedCommit: string
+  readonly reviewedAt: string
   readonly reviewMode: Exclude<ReviewMode, "skipped">
   readonly config: ReviewWorkflowConfig
   readonly buildLink?: string | undefined
@@ -602,6 +606,7 @@ const appendReviewHistoryEntry = ({
   ...(previousSummaryState?.reviewHistory ?? []),
   buildReviewHistoryEntry({
     reviewedCommit,
+    reviewedAt,
     reviewMode,
     config,
     buildLink,
@@ -643,7 +648,7 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
   config: ReviewWorkflowConfig,
   azureContext: AzureContext,
   buildLink: string | undefined,
-  authenticatedIdentity: string,
+  authenticatedIdentity: IdentityId,
 ) {
   const azureClient = yield* AzureDevOpsClient
   const openCodeRunner = yield* OpenCodeRunner
@@ -759,13 +764,13 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
         ),
       ),
       Effect.catchTags({
-        AzureDevOpsHttpError: (error) =>
+        "@open-azdo/azdo/AzureDevOpsHttpError": (error) =>
           logInfo("Failed to load connected work item context. Continuing without work item enrichment.", {
             workItemRefs: metadata.workItemRefs.length,
             status: error.status,
             url: error.url,
           }).pipe(Effect.as(undefined)),
-        AzureDevOpsDecodeError: (error) =>
+        "@open-azdo/azdo/AzureDevOpsDecodeError": (error) =>
           logInfo("Failed to decode connected work item context. Continuing without work item enrichment.", {
             workItemRefs: metadata.workItemRefs.length,
             url: error.url,
@@ -839,9 +844,12 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
     summarySubjects,
   })
 
+  const reviewedAt = DateTime.formatIso(yield* DateTime.now)
+
   const reviewHistory = appendReviewHistoryEntry({
     previousSummaryState,
     reviewedCommit: reviewedSourceCommit,
+    reviewedAt,
     reviewMode,
     config,
     buildLink,
@@ -991,7 +999,7 @@ export const runReviewWorkflow = Effect.fn("ReviewWorkflow.run")(function* (conf
     Effect.ignore,
   )
 
-  yield* logError("open-azdo failed.", { cause: Cause.pretty(exit.cause) })
+  yield* logError("open-azdo failed.", { cause: formatFailureCause(exit.cause) })
 
   return 1
 })

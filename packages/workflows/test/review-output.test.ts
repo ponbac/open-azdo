@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { Effect } from "effect"
 
+import { ThreadId } from "@open-azdo/azdo/schemas"
+
 import { decodeReviewResult } from "../src/review/ReviewOutput"
 
 describe("review output", () => {
@@ -163,13 +165,13 @@ describe("review output", () => {
           unmappedNotes: [],
         },
         new Map([["src/example.ts", new Set([2, 3, 4])]]),
-        new Set([7, 8]),
+        new Set([ThreadId.make(7), ThreadId.make(8)]),
       ),
     )
 
-    expect(result.findings[0]?.managedFindingId).toBe(7)
+    expect(result.findings[0]?.managedFindingId).toBe(ThreadId.make(7))
     expect(result.findings[1]?.managedFindingId).toBeUndefined()
     expect(result.findings[2]?.managedFindingId).toBeUndefined()
-    expect(result.resolvedManagedFindingIds).toEqual([8])
+    expect(result.resolvedManagedFindingIds).toEqual([ThreadId.make(8)])
   })
 })

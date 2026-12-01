@@ -1,9 +1,11 @@
+import type { CollectionUrl, OrganizationName, ProjectName, PullRequestId, RepositoryId } from "./Schemas"
+
 export type AzureContext = {
-  readonly organization: string
-  readonly project: string
-  readonly collectionUrl: string
-  readonly repositoryId: string
-  readonly pullRequestId: number
+  readonly organization: OrganizationName
+  readonly project: ProjectName
+  readonly collectionUrl: CollectionUrl
+  readonly repositoryId: RepositoryId
+  readonly pullRequestId: PullRequestId
   readonly buildId?: string
   readonly buildNumber?: string
   readonly buildUri?: string
@@ -13,12 +15,12 @@ export type AzureContext = {
 
 export type AzureContextInput = AzureContext
 
-/** Normalizes the collection base URL while preserving omission of unavailable build metadata. */
+/** Builds an Azure DevOps request context while preserving omission of unavailable build metadata. */
 export const createAzureContext = (input: AzureContextInput): AzureContext => {
   let context: AzureContext = {
     organization: input.organization,
     project: input.project,
-    collectionUrl: input.collectionUrl.replace(/\/+$/, ""),
+    collectionUrl: input.collectionUrl,
     repositoryId: input.repositoryId,
     pullRequestId: input.pullRequestId,
   }

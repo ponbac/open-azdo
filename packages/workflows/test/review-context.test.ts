@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import type { ExistingThread } from "@open-azdo/azdo/schemas"
+import { CommentId, ThreadId, WorkItemId, type ExistingThread } from "@open-azdo/azdo/schemas"
 import { type PullRequestDiff } from "@open-azdo/core/git"
 import { buildReviewContext } from "../src/review/ReviewContext"
 import { normalizeReviewResult } from "../src/review/ReviewOutput"
@@ -17,7 +17,7 @@ const buildContext = (input: Omit<Parameters<typeof buildReviewContext>[0], "man
 const makeThreadComment = (
   overrides: Partial<ExistingThread["comments"][number]> = {},
 ): ExistingThread["comments"][number] => ({
-  id: 1,
+  id: CommentId.make(1),
   content: "Reviewer comment",
   publishedDate: "2026-03-21T10:00:00.000Z",
   commentType: "text",
@@ -28,7 +28,7 @@ const makeThreadComment = (
 })
 
 const makeThread = (overrides: Partial<ExistingThread> = {}): ExistingThread => ({
-  id: 1,
+  id: ThreadId.make(1),
   status: "active",
   comments: [makeThreadComment()],
   ...overrides,
@@ -265,7 +265,7 @@ describe("review context", () => {
       },
       connectedWorkItems: [
         {
-          id: 123,
+          id: WorkItemId.make(123),
           title: "Bug",
           workItemType: "Bug",
           state: "Active",
@@ -279,11 +279,11 @@ describe("review context", () => {
             },
           ],
           related: [
-            { id: 10, title: "A" },
-            { id: 11, title: "B" },
-            { id: 12, title: "C" },
-            { id: 13, title: "D" },
-            { id: 14, title: "E" },
+            { id: WorkItemId.make(10), title: "A" },
+            { id: WorkItemId.make(11), title: "B" },
+            { id: WorkItemId.make(12), title: "C" },
+            { id: WorkItemId.make(13), title: "D" },
+            { id: WorkItemId.make(14), title: "E" },
           ],
         },
       ],
@@ -293,17 +293,17 @@ describe("review context", () => {
       omittedCount: 1,
       items: [
         {
-          id: 123,
+          id: WorkItemId.make(123),
           title: "Bug",
           workItemType: "Bug",
           state: "Active",
           tags: ["one"],
           descriptionMarkdown: "d".repeat(810),
           related: [
-            { id: 10, title: "A" },
-            { id: 11, title: "B" },
-            { id: 12, title: "C" },
-            { id: 13, title: "D" },
+            { id: WorkItemId.make(10), title: "A" },
+            { id: WorkItemId.make(11), title: "B" },
+            { id: WorkItemId.make(12), title: "C" },
+            { id: WorkItemId.make(13), title: "D" },
           ],
           recentComments: [
             {
@@ -338,7 +338,7 @@ describe("review context", () => {
       },
       connectedWorkItems: [
         {
-          id: 123,
+          id: WorkItemId.make(123),
           title: "Bug",
           workItemType: "Bug",
           state: "Active",
@@ -353,7 +353,7 @@ describe("review context", () => {
               markdown: "c".repeat(6_000),
             },
           ],
-          related: [{ id: 10, title: "A" }],
+          related: [{ id: WorkItemId.make(10), title: "A" }],
         },
       ],
     })
@@ -385,19 +385,19 @@ describe("review context", () => {
       },
       existingThreads: [
         makeThread({
-          id: 42,
+          id: ThreadId.make(42),
           threadContext: {
             filePath: "/src/example.ts",
             rightFileStart: { line: 10 },
           },
           comments: [
             makeThreadComment({
-              id: 420,
+              id: CommentId.make(420),
               content: "Can we avoid mutating the shared cache here?",
               publishedDate: "2026-03-24T10:00:00.000Z",
             }),
             makeThreadComment({
-              id: 421,
+              id: CommentId.make(421),
               content: "Good catch, I will change it.",
               publishedDate: "2026-03-24T11:00:00.000Z",
               author: { displayName: "Author" },
@@ -411,7 +411,7 @@ describe("review context", () => {
       omittedCount: 0,
       items: [
         {
-          id: 42,
+          id: ThreadId.make(42),
           status: "active",
           filePath: "/src/example.ts",
           line: 10,
@@ -456,7 +456,7 @@ describe("review context", () => {
       },
       existingThreads: [
         makeThread({
-          id: 1,
+          id: ThreadId.make(1),
           comments: [
             makeThreadComment({
               content: "Policy status has been updated.",
@@ -465,7 +465,7 @@ describe("review context", () => {
           ],
         }),
         makeThread({
-          id: 2,
+          id: ThreadId.make(2),
           comments: [
             makeThreadComment({
               content: "This comment should not be included.",
@@ -474,7 +474,7 @@ describe("review context", () => {
           ],
         }),
         makeThread({
-          id: 3,
+          id: ThreadId.make(3),
           comments: [
             makeThreadComment({
               content: "The fallback path still looks risky.",
@@ -485,7 +485,7 @@ describe("review context", () => {
       ],
     })
 
-    expect(context.pullRequestThreads?.items.map((thread) => thread.id)).toEqual([3])
+    expect(context.pullRequestThreads?.items.map((thread) => thread.id)).toEqual([ThreadId.make(3)])
   })
 
   test("excludes pure managed threads from the prompt context", () => {
@@ -534,21 +534,21 @@ describe("review context", () => {
       },
       existingThreads: [
         makeThread({
-          id: 7,
+          id: ThreadId.make(7),
           threadContext: {
             filePath: "src/example.ts",
             rightFileStart: { line: 2 },
           },
           comments: [
             makeThreadComment({
-              id: 70,
+              id: CommentId.make(70),
               content:
                 'Finding title\n<!-- open-azdo:{"kind":"finding","fingerprint":"abc","finding":{"severity":"high","confidence":"high","title":"t","body":"Body","filePath":"src/example.ts","line":2}} -->',
               author: { id: BOT_ID, displayName: "Open AZDO" },
               publishedDate: "2026-03-23T09:00:00.000Z",
             }),
             makeThreadComment({
-              id: 71,
+              id: CommentId.make(71),
               content: "This is fixed in the latest patch.",
               author: { displayName: "Author" },
               publishedDate: "2026-03-23T10:00:00.000Z",
@@ -562,7 +562,7 @@ describe("review context", () => {
       omittedCount: 0,
       items: [
         {
-          id: 7,
+          id: ThreadId.make(7),
           status: "active",
           filePath: "src/example.ts",
           line: 2,
@@ -589,7 +589,7 @@ describe("review context", () => {
       omittedCount: 0,
       items: [
         {
-          id: 7,
+          id: ThreadId.make(7),
           status: "active",
           resolution: "unresolved",
           filePath: "src/example.ts",
@@ -604,7 +604,7 @@ describe("review context", () => {
     expect(context.managedFindingCandidates).toEqual({
       items: [
         {
-          id: 7,
+          id: ThreadId.make(7),
           filePath: "src/example.ts",
           line: 2,
           updatedAt: "2026-03-23T10:00:00.000Z",
@@ -637,7 +637,7 @@ describe("review context", () => {
       },
       existingThreads: [
         makeThread({
-          id: 8,
+          id: ThreadId.make(8),
           status: "fixed",
           threadContext: {
             filePath: "/src/legacy.ts",
@@ -645,7 +645,7 @@ describe("review context", () => {
           },
           comments: [
             makeThreadComment({
-              id: 80,
+              id: CommentId.make(80),
               content:
                 'Legacy finding\n<!-- open-azdo:{"kind":"finding","fingerprint":"legacy","finding":{"severity":"medium","confidence":"high","title":"Legacy issue","body":"Body","filePath":"src/legacy.ts","line":9}} -->',
               author: { id: BOT_ID, displayName: "Open AZDO" },
@@ -661,7 +661,7 @@ describe("review context", () => {
       omittedCount: 0,
       items: [
         {
-          id: 8,
+          id: ThreadId.make(8),
           status: "fixed",
           resolution: "resolved",
           filePath: "/src/legacy.ts",
@@ -703,14 +703,14 @@ describe("review context", () => {
           24,
         ),
         makeThread({
-          id: 21,
+          id: ThreadId.make(21),
           threadContext: {
             filePath: "/src/example.ts",
             rightFileStart: { line: 5 },
           },
           comments: [
             makeThreadComment({
-              id: 210,
+              id: CommentId.make(210),
               content:
                 'Current finding\n<!-- open-azdo:{"kind":"finding","fingerprint":"current","finding":{"severity":"high","confidence":"high","title":"Current","body":"Body","filePath":"src/example.ts","line":5}} -->',
               author: { id: BOT_ID, displayName: "Open AZDO" },
@@ -718,14 +718,14 @@ describe("review context", () => {
           ],
         }),
         makeThread({
-          id: 22,
+          id: ThreadId.make(22),
           threadContext: {
             filePath: "/src/other.ts",
             rightFileStart: { line: 20 },
           },
           comments: [
             makeThreadComment({
-              id: 220,
+              id: CommentId.make(220),
               content:
                 'Outside scope\n<!-- open-azdo:{"kind":"finding","fingerprint":"outside","finding":{"severity":"medium","confidence":"high","title":"Outside","body":"Body","filePath":"src/other.ts","line":20}} -->',
               author: { id: BOT_ID, displayName: "Open AZDO" },
@@ -733,7 +733,7 @@ describe("review context", () => {
           ],
         }),
         makeThread({
-          id: 23,
+          id: ThreadId.make(23),
           status: "fixed",
           threadContext: {
             filePath: "/src/example.ts",
@@ -741,7 +741,7 @@ describe("review context", () => {
           },
           comments: [
             makeThreadComment({
-              id: 230,
+              id: CommentId.make(230),
               content:
                 'Resolved\n<!-- open-azdo:{"kind":"finding","fingerprint":"resolved","finding":{"severity":"medium","confidence":"high","title":"Resolved","body":"Body","filePath":"src/example.ts","line":5}} -->',
               author: { id: BOT_ID, displayName: "Open AZDO" },
@@ -754,7 +754,7 @@ describe("review context", () => {
     expect(context.managedFindingCandidates).toEqual({
       items: [
         {
-          id: 21,
+          id: ThreadId.make(21),
           filePath: "src/example.ts",
           line: 5,
           updatedAt: "2026-03-21T10:00:00.000Z",
@@ -764,7 +764,7 @@ describe("review context", () => {
           confidence: "high",
         },
         {
-          id: 24,
+          id: ThreadId.make(24),
           filePath: "src/example.ts",
           line: 5,
           endLine: 5,
@@ -798,7 +798,7 @@ describe("review context", () => {
       },
       existingThreads: [
         makeThread({
-          id: 1,
+          id: ThreadId.make(1),
           comments: [
             makeThreadComment({
               content: "a".repeat(9_000),
@@ -807,7 +807,7 @@ describe("review context", () => {
           ],
         }),
         makeThread({
-          id: 2,
+          id: ThreadId.make(2),
           comments: [
             makeThreadComment({
               content: "b".repeat(9_000),
@@ -816,7 +816,7 @@ describe("review context", () => {
           ],
         }),
         makeThread({
-          id: 3,
+          id: ThreadId.make(3),
           comments: [
             makeThreadComment({
               content: "c".repeat(9_000),
@@ -828,7 +828,7 @@ describe("review context", () => {
     })
 
     expect(context.pullRequestThreads?.omittedCount).toBe(1)
-    expect(context.pullRequestThreads?.items.map((thread) => thread.id)).toEqual([3, 2])
+    expect(context.pullRequestThreads?.items.map((thread) => thread.id)).toEqual([ThreadId.make(3), ThreadId.make(2)])
   })
 
   test("truncates a single oversize thread only enough to fit the thread budget", () => {
@@ -851,7 +851,7 @@ describe("review context", () => {
       },
       existingThreads: [
         makeThread({
-          id: 9,
+          id: ThreadId.make(9),
           comments: [
             makeThreadComment({
               content: "x".repeat(40_000),

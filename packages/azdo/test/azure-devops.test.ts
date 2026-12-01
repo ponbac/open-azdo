@@ -2,12 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Cause, Effect, Exit, Layer, Predicate, Result, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 
-import {
-  AzureDevOpsClient,
-  AzureDevOpsClientLive,
-  AzureDevOpsHttpError,
-  AzureDevOpsDecodeError,
-} from "@open-azdo/azdo/client"
+import { AzureDevOpsClient, AzureDevOpsClientLive, IdentityId, PullRequestId, WorkItemId } from "@open-azdo/azdo/client"
 import { type FetchLike, makeFetchMock, makeAzureContext, systemToken } from "./helpers"
 
 const context = makeAzureContext()
@@ -67,7 +62,7 @@ describe("azure devops", () => {
       }).pipe(provideLiveClient(fetchMock)),
     )
 
-    expect(identityId).toBe("bot-identity-id")
+    expect(identityId).toBe(IdentityId.make("bot-identity-id"))
   })
 
   test("rejects missing or blank authenticated identities without trusting authorizedUser", async () => {
@@ -85,7 +80,7 @@ describe("azure devops", () => {
         }).pipe(provideLiveClient(fetchMock), Effect.flip),
       )
 
-      expect(error).toBeInstanceOf(AzureDevOpsDecodeError)
+      expect(error._tag).toBe("@open-azdo/azdo/AzureDevOpsDecodeError")
     }
   })
 
@@ -100,9 +95,9 @@ describe("azure devops", () => {
       }).pipe(provideLiveClient(fetchMock), Effect.flip),
     )
 
-    expect(error).toBeInstanceOf(AzureDevOpsHttpError)
+    expect(error._tag).toBe("@open-azdo/azdo/AzureDevOpsHttpError")
 
-    if (Predicate.isTagged(error, "AzureDevOpsHttpError")) {
+    if (Predicate.isTagged(error, "@open-azdo/azdo/AzureDevOpsHttpError")) {
       expect(error.status).toBe(403)
     }
   })
@@ -145,7 +140,7 @@ describe("azure devops", () => {
     )
 
     expect(metadata.title).toBe("Feature PR")
-    expect(metadata.pullRequestId).toBe(42)
+    expect(metadata.pullRequestId).toBe(PullRequestId.make(42))
     expect(metadata.sourceRefName).toBe("refs/heads/feature")
     expect(metadata.targetRefName).toBe("refs/heads/main")
     expect(metadata.createdByDisplayName).toBe("Annie Case")
@@ -236,9 +231,9 @@ describe("azure devops", () => {
       }).pipe(provideLiveClient(fetchMock), Effect.flip),
     )
 
-    expect(error).toBeInstanceOf(AzureDevOpsHttpError)
+    expect(error._tag).toBe("@open-azdo/azdo/AzureDevOpsHttpError")
 
-    if (Predicate.isTagged(error, "AzureDevOpsHttpError")) {
+    if (Predicate.isTagged(error, "@open-azdo/azdo/AzureDevOpsHttpError")) {
       expect(error.status).toBe(200)
     }
   })
@@ -262,7 +257,7 @@ describe("azure devops", () => {
       }).pipe(provideLiveClient(fetchMock), Effect.flip),
     )
 
-    expect(error).toBeInstanceOf(AzureDevOpsDecodeError)
+    expect(error._tag).toBe("@open-azdo/azdo/AzureDevOpsDecodeError")
   })
 
   test("maps non-2xx responses to AzureDevOpsHttpError", async () => {
@@ -283,9 +278,9 @@ describe("azure devops", () => {
       expect(Result.isFailure(found)).toBe(false)
 
       if (!Result.isFailure(found)) {
-        expect(found.success._tag).toBe("AzureDevOpsHttpError")
+        expect(found.success._tag).toBe("@open-azdo/azdo/AzureDevOpsHttpError")
 
-        if (Predicate.isTagged(found.success, "AzureDevOpsHttpError")) {
+        if (Predicate.isTagged(found.success, "@open-azdo/azdo/AzureDevOpsHttpError")) {
           expect(found.success.status).toBe(503)
         }
       }
@@ -474,7 +469,7 @@ describe("azure devops", () => {
 
     expect(workItems).toEqual([
       {
-        id: 123,
+        id: WorkItemId.make(123),
         title: "Fix regression",
         workItemType: "Bug",
         state: "Active",
@@ -487,12 +482,12 @@ describe("azure devops", () => {
         acceptanceCriteriaMarkdown: "-   Do the thing",
         reproStepsMarkdown: "Step 1",
         parent: {
-          id: 456,
+          id: WorkItemId.make(456),
           title: "Parent title",
         },
         related: [
           {
-            id: 789,
+            id: WorkItemId.make(789),
             title: "Related title",
           },
         ],
@@ -626,7 +621,12 @@ describe("azure devops", () => {
     )
 
     expect(selectedBatches).toEqual([[101, 102, 103, 104], [105]])
-    expect(workItems.map((workItem) => workItem.id)).toEqual([101, 103, 104, 105])
+    expect(workItems.map((workItem) => workItem.id)).toEqual([
+      WorkItemId.make(101),
+      WorkItemId.make(103),
+      WorkItemId.make(104),
+      WorkItemId.make(105),
+    ])
     expect(commentIds).toEqual([101, 103, 104, 105])
   })
 
@@ -712,7 +712,7 @@ describe("azure devops", () => {
       "https://dev.azure.com/acme/project/_apis/wit/workItems/123/comments?%24top=20&order=desc&%24expand=renderedText&api-version=7.1-preview.4",
     ])
     expect(workItems[0]?.parent).toEqual({
-      id: 456,
+      id: WorkItemId.make(456),
       title: "Cross-project parent",
     })
   })
@@ -767,7 +767,12 @@ describe("azure devops", () => {
     )
 
     expect(selectedBatchRequests).toEqual([[1, 2, 3, 4]])
-    expect(workItems.map((workItem) => workItem.id)).toEqual([1, 2, 3, 4])
+    expect(workItems.map((workItem) => workItem.id)).toEqual([
+      WorkItemId.make(1),
+      WorkItemId.make(2),
+      WorkItemId.make(3),
+      WorkItemId.make(4),
+    ])
     expect(commentIds).toEqual([1, 2, 3, 4])
   })
 
@@ -906,16 +911,16 @@ describe("azure devops", () => {
 
     expect(titleBatchRequests).toEqual([[999, 1000, 3_000, 3_001, 3_002]])
     expect(workItems[0]?.parent).toEqual({
-      id: 999,
+      id: WorkItemId.make(999),
       title: "Title 999",
     })
     expect(workItems[0]?.related).toHaveLength(206)
     expect(workItems[0]?.related.slice(0, 5)).toEqual([
-      { id: 1000, title: "Title 1000" },
-      { id: 3_000, title: "Title 3000" },
-      { id: 3_001, title: "Title 3001" },
-      { id: 3_002, title: "Title 3002" },
-      { id: 3_003 },
+      { id: WorkItemId.make(1000), title: "Title 1000" },
+      { id: WorkItemId.make(3_000), title: "Title 3000" },
+      { id: WorkItemId.make(3_001), title: "Title 3001" },
+      { id: WorkItemId.make(3_002), title: "Title 3002" },
+      { id: WorkItemId.make(3_003) },
     ])
   })
 
@@ -985,7 +990,7 @@ describe("azure devops", () => {
 
     expect(titleBatchRequests).toEqual([[456]])
     expect(workItems[0]?.parent).toEqual({
-      id: 456,
+      id: WorkItemId.make(456),
       title: "Parent title",
     })
   })

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 
-import { ExistingThreadSchema, PullRequestWorkItemSchema } from "@open-azdo/azdo/schemas"
+import { ExistingThreadCommentSchema, ExistingThreadSchema, PullRequestWorkItemSchema } from "@open-azdo/azdo/schemas"
 import type { ThreadAction } from "@open-azdo/workflows/review"
 
 const LineRangeSchema = Schema.Struct({
@@ -163,7 +163,21 @@ const SandboxPreviewActionSchema = Schema.Union([
 
 export type SandboxPreviewAction = Schema.Schema.Type<typeof SandboxPreviewActionSchema>
 
-export const SandboxThreadSchema = ExistingThreadSchema
+const SandboxThreadCommentSchema = Schema.Struct({
+  ...ExistingThreadCommentSchema.fields,
+  id: Schema.Int,
+})
+
+/**
+ * Serialized thread representation for sandbox captures and local preview projection.
+ * Derives all wire fields from `ExistingThreadSchema` and widens only thread/comment IDs
+ * to signed integers so local preview projections can allocate synthetic negative IDs (`-1`, `-2`, ...).
+ */
+export const SandboxThreadSchema = Schema.Struct({
+  ...ExistingThreadSchema.fields,
+  id: Schema.Int,
+  comments: Schema.Array(SandboxThreadCommentSchema),
+})
 
 export type SandboxThread = Schema.Schema.Type<typeof SandboxThreadSchema>
 
@@ -180,7 +194,7 @@ export const SandboxCaptureSchema = Schema.Struct({
   }),
   metadata: PullRequestMetadataSchema,
   workItems: Schema.Array(PullRequestWorkItemSchema),
-  baselineThreads: Schema.Array(ExistingThreadSchema),
+  baselineThreads: Schema.Array(SandboxThreadSchema),
   diff: Schema.Struct({
     baseRef: Schema.String,
     headRef: Schema.String,
@@ -210,7 +224,7 @@ export const SandboxCaptureSchema = Schema.Struct({
     summaryState: ManagedReviewStateSchema,
     summaryContent: Schema.String,
     actions: Schema.Array(SandboxPreviewActionSchema),
-    previewThreads: Schema.Array(ExistingThreadSchema),
+    previewThreads: Schema.Array(SandboxThreadSchema),
   }),
 })
 
@@ -262,6 +276,7 @@ const appendPreviewComment = (
   comments: SandboxThread["comments"],
   commentId: number,
   content: string,
+  publishedDate: string,
 ): SandboxThread["comments"] => [
   ...comments.filter((comment) => comment.id !== commentId),
   {
@@ -270,7 +285,7 @@ const appendPreviewComment = (
     author: {
       displayName: "open-azdo sandbox",
     },
-    publishedDate: new Date().toISOString(),
+    publishedDate,
     isDeleted: false,
     commentType: 1,
   },
@@ -282,6 +297,7 @@ const upsertPreviewThread = ({
   existingThreadId,
   commentId,
   content,
+  publishedDate,
   threadContext,
   status = 1,
 }: {
@@ -289,6 +305,7 @@ const upsertPreviewThread = ({
   readonly existingThreadId: number | undefined
   readonly commentId: number | undefined
   readonly content: string
+  readonly publishedDate: string
   readonly threadContext?: SandboxThread["threadContext"]
   readonly status?: 1 | 2
 }) => {
@@ -300,7 +317,7 @@ const upsertPreviewThread = ({
       threads[index] = {
         ...existing,
         status,
-        comments: appendPreviewComment(existing.comments, commentId ?? -1, content),
+        comments: appendPreviewComment(existing.comments, commentId ?? -1, content, publishedDate),
       }
 
       return
@@ -310,7 +327,7 @@ const upsertPreviewThread = ({
   const newThread = {
     id: nextPreviewThreadId(threads),
     status,
-    comments: appendPreviewComment([], -1, content),
+    comments: appendPreviewComment([], -1, content, publishedDate),
   }
 
   if (threadContext) {
@@ -320,9 +337,11 @@ const upsertPreviewThread = ({
   }
 }
 
+/** Projects review actions onto baseline threads for local replay, stamping synthetic comments with `publishedDate`. */
 export const projectPreviewThreads = (
   baselineThreads: ReadonlyArray<SandboxThread>,
   actions: ReadonlyArray<SandboxPreviewAction>,
+  publishedDate: string,
 ): SandboxThread[] => {
   const threads: SandboxThread[] = [...baselineThreads]
 
@@ -334,6 +353,7 @@ export const projectPreviewThreads = (
           existingThreadId: action.existingThreadId,
           commentId: action.commentId,
           content: action.content,
+          publishedDate,
           status: action.resolved ? 2 : 1,
         })
         break
@@ -345,6 +365,7 @@ export const projectPreviewThreads = (
           existingThreadId: action.existingThreadId,
           commentId: action.commentId,
           content: action.content,
+          publishedDate,
           threadContext: {
             filePath: `/${action.finding.filePath}`,
             rightFileStart: {

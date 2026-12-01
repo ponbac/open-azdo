@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { ExistingThread } from "@open-azdo/azdo/schemas"
+import { CommentId, ThreadId, type ExistingThread } from "@open-azdo/azdo/schemas"
 
 import {
   buildInlineComment,
@@ -29,18 +29,18 @@ describe("thread reconciliation", () => {
     "recognizes failure-only identity from %s without granting a checkpoint",
     (_scenario, authorId, deletedComment, deletedThread, trusted) => {
       const comment = {
-        id: 10,
+        id: CommentId.make(10),
         author: { id: authorId },
         isDeleted: deletedComment,
         content: 'Failed\n<!-- open-azdo-failure:{"kind":"failure"} -->',
       }
 
       const managed = decodeManagedThreads(
-        [{ id: 1, status: 1, isDeleted: deletedThread, comments: [comment] }],
+        [{ id: ThreadId.make(1), status: 1, isDeleted: deletedThread, comments: [comment] }],
         BOT_ID,
       )
 
-      expect(managed.failure?.thread.id).toBe(trusted ? 1 : undefined)
+      expect(managed.failure?.thread.id).toBe(trusted ? ThreadId.make(1) : undefined)
       expect(managed.summary).toBeUndefined()
       expect(managed.findings).toEqual([])
       expect(managed.comments.has(comment)).toBe(trusted)
@@ -101,11 +101,11 @@ describe("thread reconciliation", () => {
   test("decodes legacy v1 summary comments without review history", () => {
     // This persisted v1 payload must stay independent of the current state builder and encoder.
     const thread: ExistingThread = {
-      id: 1,
+      id: ThreadId.make(1),
       status: 1,
       comments: [
         {
-          id: 10,
+          id: CommentId.make(10),
           author: { id: BOT_ID },
           content:
             'Verdict: **concerns**\n\n<!-- open-azdo-review:{"schemaVersion":1,"reviewedCommit":"legacy-sha","pullRequestBaseRef":"legacy-base","verdict":"concerns","severityCounts":{"low":0,"medium":0,"high":1,"critical":0},"findingsCount":1,"inlineFindingsCount":1,"unmappedNotesCount":0} -->',
@@ -153,9 +153,9 @@ describe("thread reconciliation", () => {
     const managedThreads = decodeManagedThreads([makeManagedFindingThread(finding, 12, 2)], BOT_ID)
     const managedFinding = managedThreads.findings[0]
 
-    expect(managedFinding?.thread.id).toBe(12)
+    expect(managedFinding?.thread.id).toBe(ThreadId.make(12))
     expect(managedFinding?.thread.status).toBe(2)
-    expect(managedFinding?.commentId).toBe(120)
+    expect(managedFinding?.commentId).toBe(CommentId.make(120))
     expect(managedFinding?.filePath).toBe("/src/legacy.ts")
     expect(managedFinding?.line).toBe(7)
     expect(managedFinding?.finding).toEqual(finding)
@@ -166,7 +166,7 @@ describe("thread reconciliation", () => {
     const currentFinding = makeReviewFinding({
       title: "Updated wording",
       body: "Fresh repository evidence with new wording.",
-      managedFindingId: 3,
+      managedFindingId: ThreadId.make(3),
       line: 5,
     })
 
@@ -192,7 +192,9 @@ describe("thread reconciliation", () => {
 
     expect(actions.map((action) => action.type)).toEqual(["upsert-finding", "upsert-summary"])
     const findingAction = actions.find((action) => action.type === "upsert-finding")
-    expect(findingAction && "existingThread" in findingAction ? findingAction.existingThread?.id : undefined).toBe(3)
+    expect(findingAction && "existingThread" in findingAction ? findingAction.existingThread?.id : undefined).toBe(
+      ThreadId.make(3),
+    )
   })
 
   test("retains untouched out-of-scope findings in the outstanding result", () => {
@@ -238,8 +240,8 @@ describe("thread reconciliation", () => {
     ])
     expect(result.retainedFindings).toEqual([
       {
-        existingThreadId: 2,
-        finding: { ...retainedFinding, managedFindingId: 2 },
+        existingThreadId: ThreadId.make(2),
+        finding: { ...retainedFinding, managedFindingId: ThreadId.make(2) },
         retentionReason: "outside-scope",
       },
     ])
@@ -281,7 +283,7 @@ describe("thread reconciliation", () => {
       summaryContent: buildSummaryComment(makeSummarySnapshot()),
       summaryVerdict: "concerns",
       inlineFindings: [],
-      resolvedManagedFindingIds: [3],
+      resolvedManagedFindingIds: [ThreadId.make(3)],
       reviewMode: "follow-up",
       scopedChangedLinesByFile: new Map(),
       scopedDeletedLinesByFile: new Map([[filePath, new Set([line])]]),
@@ -289,7 +291,9 @@ describe("thread reconciliation", () => {
 
     expect(actions.map((action) => action.type)).toEqual(["close-thread", "upsert-summary"])
     const closedThread = actions.find((action) => action.type === "close-thread")
-    expect(closedThread && "existingThread" in closedThread ? closedThread.existingThread.id : undefined).toBe(3)
+    expect(closedThread && "existingThread" in closedThread ? closedThread.existingThread.id : undefined).toBe(
+      ThreadId.make(3),
+    )
   })
 
   test("retains in-scope managed findings that were neither linked nor resolved", () => {
@@ -330,13 +334,13 @@ describe("thread reconciliation", () => {
     ])
     expect(result.retainedFindings).toEqual([
       {
-        existingThreadId: 3,
-        finding: { ...untouchedFinding, managedFindingId: 3 },
+        existingThreadId: ThreadId.make(3),
+        finding: { ...untouchedFinding, managedFindingId: ThreadId.make(3) },
         retentionReason: "outside-scope",
       },
       {
-        existingThreadId: 2,
-        finding: { ...deletedRangeFinding, managedFindingId: 2 },
+        existingThreadId: ThreadId.make(2),
+        finding: { ...deletedRangeFinding, managedFindingId: ThreadId.make(2) },
         retentionReason: "unresolved-existing",
       },
     ])
@@ -346,7 +350,7 @@ describe("thread reconciliation", () => {
   test("ignores unknown, duplicate, and conflicting resolution ids during reconciliation", () => {
     const linkedFinding = makeReviewFinding({
       title: "Linked finding",
-      managedFindingId: 2,
+      managedFindingId: ThreadId.make(2),
     })
 
     const explicitlyResolvedFinding = makeReviewFinding({
@@ -366,7 +370,7 @@ describe("thread reconciliation", () => {
       summaryContent: buildSummaryComment(makeSummarySnapshot()),
       summaryVerdict: "concerns",
       inlineFindings: [linkedFinding],
-      resolvedManagedFindingIds: [999, 2, 3, 3],
+      resolvedManagedFindingIds: [ThreadId.make(999), ThreadId.make(2), ThreadId.make(3), ThreadId.make(3)],
       reviewMode: "full",
       scopedChangedLinesByFile: new Map([["src/example.ts", new Set([2, 3])]]),
       scopedDeletedLinesByFile: new Map(),
@@ -374,7 +378,9 @@ describe("thread reconciliation", () => {
 
     expect(actions.map((action) => action.type)).toEqual(["upsert-finding", "close-thread", "upsert-summary"])
     const closedThread = actions.find((action) => action.type === "close-thread")
-    expect(closedThread && "existingThread" in closedThread ? closedThread.existingThread.id : undefined).toBe(3)
+    expect(closedThread && "existingThread" in closedThread ? closedThread.existingThread.id : undefined).toBe(
+      ThreadId.make(3),
+    )
   })
 
   test("skipped mode only closes an active failure notice", () => {
@@ -384,10 +390,14 @@ describe("thread reconciliation", () => {
           makeManagedSummaryThread(),
           makeManagedFindingThread(makeReviewFinding(), 2),
           {
-            id: 8,
+            id: ThreadId.make(8),
             status: 1,
             comments: [
-              { id: 80, author: { id: BOT_ID }, content: 'Failed\n<!-- open-azdo-failure:{"kind":"failure"} -->' },
+              {
+                id: CommentId.make(80),
+                author: { id: BOT_ID },
+                content: 'Failed\n<!-- open-azdo-failure:{"kind":"failure"} -->',
+              },
             ],
           },
         ],
@@ -404,6 +414,6 @@ describe("thread reconciliation", () => {
 
     expect(actions).toHaveLength(1)
     expect(actions.map((action) => action.type)).toEqual(["close-thread"])
-    expect(actions[0]?.existingThread?.id).toBe(8)
+    expect(actions[0]?.existingThread?.id).toBe(ThreadId.make(8))
   })
 })

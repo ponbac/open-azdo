@@ -18,7 +18,20 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import { ChildProcessSpawner, type ChildProcessHandle } from "effect/process/ChildProcessSpawner"
 import * as FileSystem from "effect/FileSystem"
 
-import { Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Ref, Schema, Stream, type Types } from "effect"
+import {
+  Predicate,
+  Deferred,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Ref,
+  Schema,
+  Stream,
+  type Types,
+} from "effect"
 
 import { OpenCodeInvocationError, OpenCodeOutputError } from "../../../errors"
 import { formatUnknownDetail } from "../../../format-unknown"
@@ -48,26 +61,35 @@ const ASSISTANT_PAGE_SIZE = 50
 const PROGRESS_CONNECT_TIMEOUT = Duration.seconds(5)
 const INTERRUPT_SETTLE_TIMEOUT = Duration.seconds(2)
 
-const toInvocationError = ({
-  message,
-  detail,
-  exitCode = -1,
-}: {
-  readonly message: string
-  readonly detail?: string | undefined
-  readonly exitCode?: number | undefined
-}) =>
-  new OpenCodeInvocationError({
+const toInvocationError = (
+  {
+    message,
+    detail,
+    exitCode = -1,
+  }: {
+    readonly message: string
+    readonly detail?: string | undefined
+    readonly exitCode?: number | undefined
+  },
+  cause?: unknown,
+) => {
+  const base = {
     message,
     stderr: detail ?? "",
     exitCode,
-  })
+  }
 
-const toOutputError = (message: string, output = "") =>
-  new OpenCodeOutputError({
+  return cause !== undefined ? new OpenCodeInvocationError({ ...base, cause }) : new OpenCodeInvocationError(base)
+}
+
+const toOutputError = (message: string, output = "", cause?: unknown) => {
+  const base = {
     message,
     output,
-  })
+  }
+
+  return cause !== undefined ? new OpenCodeOutputError({ ...base, cause }) : new OpenCodeOutputError(base)
+}
 
 const awaitWithin = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -141,7 +163,7 @@ export const initialOpenCodeProgressState: OpenCodeProgressState = {
 }
 
 const isAbortError = (cause: unknown) =>
-  cause instanceof Error &&
+  Predicate.isError(cause) &&
   (cause.name === "AbortError" ||
     cause.message.includes("abort") ||
     cause.message.includes("aborted") ||
@@ -502,7 +524,8 @@ const loadAssistantTurn = ({
 
       return { latest, structured, session }
     },
-    catch: (error) => toOutputError("Failed to resolve the OpenCode assistant reply.", formatUnknownDetail(error)),
+    catch: (error) =>
+      toOutputError("Failed to resolve the OpenCode assistant reply.", formatUnknownDetail(error), error),
   })
 
 const loadIdleMessage = (client: OpenCodeClient, sessionId: string) =>
@@ -516,10 +539,13 @@ const loadIdleMessage = (client: OpenCodeClient, sessionId: string) =>
       return page.data.find((message) => message.type === "idle")
     },
     catch: (error) =>
-      toInvocationError({
-        message: "Failed while waiting for the OpenCode session to finish.",
-        detail: formatUnknownDetail(error),
-      }),
+      toInvocationError(
+        {
+          message: "Failed while waiting for the OpenCode session to finish.",
+          detail: formatUnknownDetail(error),
+        },
+        error,
+      ),
   })
 
 /** Poll persisted completion messages independently of the optional live progress stream. */
@@ -654,10 +680,13 @@ const prepareTask = Effect.fn("OpenCodeSdkRuntime.prepareTask")(
   (effect) =>
     effect.pipe(
       Effect.mapError((error) =>
-        toInvocationError({
-          message: "Failed to prepare the OpenCode task and review plugin.",
-          detail: formatUnknownDetail(error),
-        }),
+        toInvocationError(
+          {
+            message: "Failed to prepare the OpenCode task and review plugin.",
+            detail: formatUnknownDetail(error),
+          },
+          error,
+        ),
       ),
     ),
 )
@@ -691,10 +720,13 @@ const spawnServer = (
 
     const handle = yield* spawner.spawn(command).pipe(
       Effect.mapError((error) =>
-        toInvocationError({
-          message: "Failed to start the OpenCode server.",
-          detail: formatUnknownDetail(error),
-        }),
+        toInvocationError(
+          {
+            message: "Failed to start the OpenCode server.",
+            detail: formatUnknownDetail(error),
+          },
+          error,
+        ),
       ),
     )
 
@@ -732,10 +764,13 @@ const createSession = (
       )
     },
     catch: (error) =>
-      toInvocationError({
-        message: "Failed to create the OpenCode session.",
-        detail: formatUnknownDetail(error),
-      }),
+      toInvocationError(
+        {
+          message: "Failed to create the OpenCode session.",
+          detail: formatUnknownDetail(error),
+        },
+        error,
+      ),
   }).pipe((effect) =>
     awaitWithin(effect, request.timeout, () =>
       toInvocationError({
@@ -772,23 +807,33 @@ export const subscribeToOpenCodeEvents = ({
   readonly client: OpenCodeEventClient
   readonly lifetime: AbortSignal
 }): Effect.Effect<AsyncIterable<OpenCodeEvent>, OpenCodeInvocationError> =>
-  Effect.tryPromise({
-    try: async (signal) => {
-      const events = client.event.subscribe({ signal: AbortSignal.any([signal, lifetime]) })
-      const iterator = events[Symbol.asyncIterator]()
-      const connected = await iterator.next()
+  Effect.gen(function* () {
+    const connection = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const events = client.event.subscribe({ signal: AbortSignal.any([signal, lifetime]) })
+        const iterator = events[Symbol.asyncIterator]()
+        const connected = await iterator.next()
 
-      if (connected.done) {
-        throw new Error("The OpenCode event stream ended before connecting.")
-      }
+        return { connected, iterator }
+      },
+      catch: (error) =>
+        toInvocationError(
+          {
+            message: "Failed to subscribe to the OpenCode event stream.",
+            detail: formatUnknownDetail(error),
+          },
+          error,
+        ),
+    })
 
-      return { [Symbol.asyncIterator]: () => iterator }
-    },
-    catch: (error) =>
-      toInvocationError({
+    if (connection.connected.done) {
+      return yield* toInvocationError({
         message: "Failed to subscribe to the OpenCode event stream.",
-        detail: formatUnknownDetail(error),
-      }),
+        detail: "The OpenCode event stream ended before connecting.",
+      })
+    }
+
+    return { [Symbol.asyncIterator]: () => connection.iterator }
   }).pipe((effect) =>
     awaitWithin(effect, PROGRESS_CONNECT_TIMEOUT, () =>
       toInvocationError({
@@ -862,6 +907,13 @@ export const withOpenCodeProgressSubscription = <A, E, R>(
     Effect.scoped,
   )
 
+const OpenCodeModelSummaryListSchema = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    providerID: Schema.String,
+  }),
+)
+
 const validatePromptModel = ({
   client,
   request,
@@ -869,41 +921,55 @@ const validatePromptModel = ({
   readonly client: OpenCodeClient
   readonly request: OpenCodeSdkPromptRequest
 }): Effect.Effect<void, OpenCodeInvocationError | OpenCodeOutputError> =>
-  Effect.tryPromise({
-    try: async (signal) => {
-      const { data: models } = await client.model.list({ location: { directory: request.workspace } }, { signal })
-      const providerModels = models.filter((model) => model.providerID === request.model.providerID)
-
-      if (providerModels.length === 0) {
-        throw toOutputError(
-          `OpenCode provider "${request.model.providerID}" is not available.`,
-          JSON.stringify({
-            providerID: request.model.providerID,
-            connectedProviders: [...new Set(models.map((model) => model.providerID))],
-          }),
-        )
-      }
-
-      if (providerModels.some((model) => model.id === request.model.modelID)) {
-        return
-      }
-
-      throw toOutputError(
-        `OpenCode provider "${request.model.providerID}" does not expose model "${request.model.modelID}".`,
-        JSON.stringify({
-          providerID: request.model.providerID,
-          requestedModelID: request.model.modelID,
-          availableModelIDs: providerModels.map((model) => model.id).slice(0, 20),
-        }),
-      )
-    },
-    catch: (error) =>
-      error instanceof OpenCodeOutputError
-        ? error
-        : toInvocationError({
+  Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      try: (signal) => client.model.list({ location: { directory: request.workspace } }, { signal }),
+      catch: (error) =>
+        toInvocationError(
+          {
             message: "Failed while resolving available OpenCode provider models.",
             detail: formatUnknownDetail(error),
-          }),
+          },
+          error,
+        ),
+    })
+
+    const models = yield* Schema.decodeUnknownEffect(OpenCodeModelSummaryListSchema)(response?.data).pipe(
+      Effect.mapError((error) =>
+        toInvocationError(
+          {
+            message: "Failed while resolving available OpenCode provider models.",
+            detail: formatUnknownDetail(error),
+          },
+          error,
+        ),
+      ),
+    )
+
+    const providerModels = models.filter((model) => model.providerID === request.model.providerID)
+
+    if (providerModels.length === 0) {
+      return yield* toOutputError(
+        `OpenCode provider "${request.model.providerID}" is not available.`,
+        JSON.stringify({
+          providerID: request.model.providerID,
+          connectedProviders: [...new Set(models.map((model) => model.providerID))],
+        }),
+      )
+    }
+
+    if (providerModels.some((model) => model.id === request.model.modelID)) {
+      return
+    }
+
+    return yield* toOutputError(
+      `OpenCode provider "${request.model.providerID}" does not expose model "${request.model.modelID}".`,
+      JSON.stringify({
+        providerID: request.model.providerID,
+        requestedModelID: request.model.modelID,
+        availableModelIDs: providerModels.map((model) => model.id).slice(0, 20),
+      }),
+    )
   }).pipe((effect) =>
     awaitWithin(effect, request.timeout, () =>
       toInvocationError({
@@ -937,10 +1003,13 @@ const promptSession = ({
         Effect.tryPromise({
           try: (signal) => client.session.prompt({ sessionID: sessionId, text: prompt }, { signal }),
           catch: (error) =>
-            toInvocationError({
-              message: "Failed while prompting OpenCode.",
-              detail: formatUnknownDetail(error),
-            }),
+            toInvocationError(
+              {
+                message: "Failed while prompting OpenCode.",
+                detail: formatUnknownDetail(error),
+              },
+              error,
+            ),
         }).pipe(Effect.andThen(awaitIdleMessage(client, sessionId))),
       ),
     ),

@@ -13,6 +13,19 @@ export {
 
 export { AzureDevOpsClientLive } from "./Layers/AzureDevOpsClient"
 
-export type { PullRequestMetadata, PullRequestWorkItem, PullRequestWorkItemRef } from "./Schemas"
+export {
+  CollectionUrl,
+  CommentId,
+  IdentityId,
+  OrganizationName,
+  ProjectName,
+  PullRequestId,
+  RepositoryId,
+  ThreadId,
+  WorkItemId,
+  type PullRequestMetadata,
+  type PullRequestWorkItem,
+  type PullRequestWorkItemRef,
+} from "./Schemas"
 
 export { AzureDevOpsHttpError, AzureDevOpsDecodeError } from "./errors"

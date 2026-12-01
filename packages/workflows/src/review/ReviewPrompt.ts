@@ -18,10 +18,11 @@ export const buildReviewPrompt = (
     const customPrompt = promptFile
       ? yield* fileSystem.readFileString(promptFile).pipe(
           Effect.mapError(
-            () =>
+            (cause) =>
               new PromptFileError({
                 message: "Failed to read the custom prompt file.",
                 path: promptFile,
+                cause,
               }),
           ),
         )

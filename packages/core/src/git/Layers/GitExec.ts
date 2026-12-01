@@ -6,13 +6,22 @@ import { GitExec, type ExecuteGitInput, type ExecuteGitResult } from "../Service
 
 const quoteGitCommand = (args: ReadonlyArray<string>) => `git ${args.join(" ")}`
 
-const createGitCommandError = (input: Pick<ExecuteGitInput, "operation" | "cwd" | "args">, detail: string) =>
-  new GitCommandError({
+const createGitCommandError = (
+  input: Pick<ExecuteGitInput, "operation" | "cwd" | "args">,
+  message: string,
+  detail: string,
+  cause?: unknown,
+) => {
+  const base = {
+    message,
     operation: input.operation,
     command: quoteGitCommand(input.args),
     cwd: input.cwd,
     detail,
-  })
+  }
+
+  return cause !== undefined ? new GitCommandError({ ...base, cause }) : new GitCommandError(base)
+}
 
 const makeGitExec = Effect.gen(function* () {
   const runner = yield* ProcessRunner
@@ -42,13 +51,19 @@ const makeGitExec = Effect.gen(function* () {
       .execute(commandInput)
       .pipe(
         Effect.mapError((error) =>
-          createGitCommandError(input, error.stderr.trim().length > 0 ? error.stderr.trim() : error.detail),
+          createGitCommandError(
+            input,
+            error.message,
+            error.stderr.trim().length > 0 ? error.stderr.trim() : error.detail,
+            error,
+          ),
         ),
       )
 
     if (!input.allowNonZeroExit && result.exitCode !== 0) {
       return yield* createGitCommandError(
         input,
+        `${input.operation} failed (exit code ${result.exitCode}).`,
         result.stderr.trim().length > 0
           ? `${quoteGitCommand(input.args)} failed: ${result.stderr.trim()}`
           : `${quoteGitCommand(input.args)} failed with code ${result.exitCode}.`,

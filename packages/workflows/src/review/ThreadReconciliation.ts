@@ -1,5 +1,5 @@
 import { Option, Schema } from "effect"
-import type { ExistingThread } from "@open-azdo/azdo/schemas"
+import type { CommentId, ExistingThread, IdentityId, ThreadId } from "@open-azdo/azdo/schemas"
 import { resolveRepositoryPath } from "@open-azdo/core/paths"
 
 import {
@@ -84,7 +84,7 @@ type SummarySnapshot = {
 }
 
 export type RetainedManagedFinding = {
-  readonly existingThreadId: number
+  readonly existingThreadId: ThreadId
   readonly finding: ReviewFinding
   readonly retentionReason: "outside-scope" | "unresolved-existing"
 }
@@ -102,14 +102,14 @@ export type ThreadAction =
       /** Whether the summary thread should be left resolved rather than active (passing reviews). */
       readonly resolved: boolean
       readonly existingThread: ExistingThread | undefined
-      readonly commentId: number | undefined
+      readonly commentId: CommentId | undefined
     }
   | {
       readonly type: "upsert-finding"
       readonly content: string
       readonly finding: ReviewFinding
       readonly existingThread: ExistingThread | undefined
-      readonly commentId: number | undefined
+      readonly commentId: CommentId | undefined
     }
   | {
       readonly type: "close-thread"
@@ -121,7 +121,7 @@ type ReconcileThreadsInput = {
   readonly summaryContent: string
   readonly summaryVerdict: NormalizedReviewResult["verdict"]
   readonly inlineFindings: ReadonlyArray<ReviewFinding>
-  readonly resolvedManagedFindingIds: ReadonlyArray<number>
+  readonly resolvedManagedFindingIds: ReadonlyArray<ThreadId>
   readonly reviewMode: ReviewMode
   readonly scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
   readonly scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
@@ -428,13 +428,13 @@ export const buildInlineComment = (finding: ReviewFinding) =>
 
 type ExistingSummaryThread = {
   readonly thread: ExistingThread
-  readonly commentId: number
+  readonly commentId: CommentId
   readonly reviewState: ManagedReviewState
 }
 
 type ExistingFailureThread = {
   readonly thread: ExistingThread
-  readonly commentId: number
+  readonly commentId: CommentId
 }
 
 type ExistingFindingThread = {
@@ -442,7 +442,7 @@ type ExistingFindingThread = {
   readonly updatedAt: string | undefined
   readonly filePath: string | undefined
   readonly line: number | undefined
-  readonly commentId: number
+  readonly commentId: CommentId
   readonly finding: ReviewFinding
 }
 
@@ -482,7 +482,7 @@ export interface ManagedThreads {
  */
 export const decodeManagedThreads = (
   existingThreads: ReadonlyArray<ExistingThread>,
-  authenticatedIdentity: string,
+  authenticatedIdentity: IdentityId,
 ): ManagedThreads => {
   let summary: ExistingSummaryThread | undefined
   let failure: ExistingFailureThread | undefined
@@ -623,7 +623,7 @@ const toRetainedManagedFinding = (
 const matchManagedFinding = (
   finding: ReviewFinding,
   existingFindings: ReadonlyArray<ExistingFindingThread>,
-  claimedIds: ReadonlySet<number>,
+  claimedIds: ReadonlySet<ThreadId>,
 ) =>
   existingFindings.find(
     (existing) =>
@@ -656,7 +656,7 @@ export const mergeManagedReviewResult = ({
     scopedDeletedLinesByFile,
   })
 
-  const linkedManagedFindingIds = new Set<number>()
+  const linkedManagedFindingIds = new Set<ThreadId>()
 
   for (const finding of reviewResult.findings) {
     const existing = matchManagedFinding(finding, activeManagedFindingThreads, linkedManagedFindingIds)
@@ -734,8 +734,8 @@ export const reconcileThreads = ({
     inScopeCandidates.map((existingThread) => [existingThread.thread.id, existingThread] as const),
   )
 
-  const linkedManagedFindingIds = new Set<number>()
-  const processedResolvedManagedFindingIds = new Set<number>()
+  const linkedManagedFindingIds = new Set<ThreadId>()
+  const processedResolvedManagedFindingIds = new Set<ThreadId>()
 
   for (const finding of inlineFindings) {
     const existingThread = matchManagedFinding(finding, activeManagedFindingThreads, linkedManagedFindingIds)

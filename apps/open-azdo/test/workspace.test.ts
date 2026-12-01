@@ -87,6 +87,7 @@ describe("sandbox workspace", () => {
         if (input.args[0] === "fetch" && input.args.at(-1) === "refs/heads/feature") {
           return Effect.fail(
             new GitCommandError({
+              message: "git fetch failed: fatal: couldn't find remote ref refs/heads/feature",
               operation: input.operation,
               command: `git ${input.args.join(" ")}`,
               cwd: input.cwd,
@@ -143,6 +144,7 @@ describe("sandbox workspace", () => {
           ? Effect.interrupt
           : Effect.fail(
               new GitCommandError({
+                message: "setup failed",
                 operation: input.operation,
                 command: "git init",
                 cwd: input.cwd,

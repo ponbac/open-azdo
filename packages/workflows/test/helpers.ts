@@ -1,6 +1,18 @@
 import { Effect, Logger, Redacted } from "effect"
 
-import { createAzureContext, type AzureDevOpsClient, type AzureDevOpsClientService } from "@open-azdo/azdo/client"
+import {
+  CollectionUrl,
+  CommentId,
+  IdentityId,
+  OrganizationName,
+  ProjectName,
+  PullRequestId,
+  RepositoryId,
+  ThreadId,
+  createAzureContext,
+  type AzureDevOpsClient,
+  type AzureDevOpsClientService,
+} from "@open-azdo/azdo/client"
 import type { ExistingThread } from "@open-azdo/azdo/schemas"
 import {
   buildInlineComment,
@@ -11,15 +23,15 @@ import {
 } from "../src/review/ThreadReconciliation"
 import type { NormalizedReviewResult, ReviewFinding } from "../src/review/ReviewOutput"
 
-export const BOT_ID = "review-bot-id"
+export const BOT_ID = IdentityId.make("review-bot-id")
 
 export const makeAzureContext = () =>
   createAzureContext({
-    organization: "acme",
-    project: "project",
-    collectionUrl: "https://dev.azure.com/acme",
-    repositoryId: "repo-1",
-    pullRequestId: 42,
+    organization: OrganizationName.make("acme"),
+    project: ProjectName.make("project"),
+    collectionUrl: CollectionUrl.make("https://dev.azure.com/acme"),
+    repositoryId: RepositoryId.make("repo-1"),
+    pullRequestId: PullRequestId.make(42),
     buildId: "99",
     buildNumber: "99",
     targetBranch: "refs/heads/main",
@@ -100,11 +112,11 @@ export const makeManagedSummaryThread = (
   reviewState: ManagedReviewState = makeManagedReviewState(),
   threadId = 1,
 ): ExistingThread => ({
-  id: threadId,
+  id: ThreadId.make(threadId),
   status: 1,
   comments: [
     {
-      id: threadId * 10,
+      id: CommentId.make(threadId * 10),
       author: { id: BOT_ID, displayName: "Open AZDO" },
       content: buildSummaryComment(makeSummarySnapshot({}, reviewState)),
     },
@@ -112,11 +124,11 @@ export const makeManagedSummaryThread = (
 })
 
 export const makeManagedFindingThread = (finding: ReviewFinding, threadId = 2, status: 1 | 2 = 1): ExistingThread => ({
-  id: threadId,
+  id: ThreadId.make(threadId),
   status,
   comments: [
     {
-      id: threadId * 10,
+      id: CommentId.make(threadId * 10),
       author: { id: BOT_ID, displayName: "Open AZDO" },
       content: buildInlineComment(finding),
     },

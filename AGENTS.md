@@ -9,7 +9,7 @@
 - `.reference/t3code`
   Role: git workflow/service layering reference and command/process execution reference. Check Effect examples against the pinned stable source below.
 - `.reference/effect`
-  Role: canonical Effect v4 stable source reference from `Effect-TS/effect`, pinned to `effect@4.1.0` (`9a91b1926a5fbfaffd302a7a41a94d4d53a1154e`). Use `Context.Service`, `Schema.TaggedError`, and stable paths such as `effect/http`, `effect/cli`, and `effect/process`.
+  Role: canonical Effect v4 stable source reference from `Effect-TS/effect`, pinned to `effect@4.1.7` (`a941c311b27b97c58ab30cfa0eb8774f2da1baa8`). Use `Context.Service`, `Schema.TaggedError`, and stable paths such as `effect/http`, `effect/cli`, and `effect/process`.
   Refresh only this ignored clone with `./scripts/pull-ref-repos.sh --effect-only`.
 
 # Project Snapshot

@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 
-import { Effect, type Types } from "effect"
+import { DateTime, Effect, type Types } from "effect"
 
 import { AzureDevOpsClient, createAzureContext } from "@open-azdo/azdo/client"
 import { withoutAzureDevOpsCredentials, type OpenCodeRunResult } from "@open-azdo/core/opencode"
@@ -14,6 +14,7 @@ import {
   type SandboxCapture,
 } from "@open-azdo/sandbox/capture"
 
+import { OperationalError } from "./errors"
 import { SandboxCaptureConfig } from "./SandboxCaptureConfig"
 import { prepareSandboxWorkspace } from "./live/Workspace"
 
@@ -57,10 +58,12 @@ const buildSandboxCapture = ({
   config,
   planned,
   workspaceMode,
+  capturedAt,
 }: {
   readonly config: SandboxCaptureConfig["Service"]
   readonly planned: PlannedReviewWorkflow
   readonly workspaceMode: "provided" | "temporary"
+  readonly capturedAt: string
 }) => {
   const actions = planned.actions.map(toSandboxPreviewAction)
 
@@ -91,7 +94,7 @@ const buildSandboxCapture = ({
     summaryState: planned.summaryState,
     summaryContent: planned.summaryContent,
     actions,
-    previewThreads: projectPreviewThreads(planned.existingThreads, actions),
+    previewThreads: projectPreviewThreads(planned.existingThreads, actions, capturedAt),
   }
 
   if (planned.prompt) {
@@ -113,7 +116,7 @@ const buildSandboxCapture = ({
   return {
     capture: decodeSandboxCapture({
       schemaVersion: 2,
-      capturedAt: new Date().toISOString(),
+      capturedAt,
       workspaceMode,
       target: {
         organization: config.organization,
@@ -179,11 +182,13 @@ export const executeSandboxCapture = Effect.scoped(
     }
 
     const planned = yield* planReviewWorkflow(plannedConfig, azureContext, undefined)
+    const capturedAt = DateTime.formatIso(yield* DateTime.now)
 
     const { actions, capture } = buildSandboxCapture({
       config,
       planned,
       workspaceMode: preparedWorkspace.mode,
+      capturedAt,
     })
 
     yield* Effect.tryPromise({
@@ -191,7 +196,11 @@ export const executeSandboxCapture = Effect.scoped(
         await mkdir(dirname(config.output), { recursive: true })
         await writeFile(config.output, `${JSON.stringify(capture)}\n`, "utf8")
       },
-      catch: (error) => new Error(String(error)),
+      catch: (error) =>
+        new OperationalError({
+          message: `Failed to write sandbox capture to ${config.output}: ${String(error)}`,
+          cause: error,
+        }),
     })
 
     const summary = {

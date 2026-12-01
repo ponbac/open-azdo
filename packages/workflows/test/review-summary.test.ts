@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
+import { ThreadId } from "@open-azdo/azdo/schemas"
+
 import {
   buildReviewSummarySubjects,
   renderReviewSummaryFallback,
@@ -28,15 +30,19 @@ describe("review summary", () => {
     const subjects = buildReviewSummarySubjects({
       reviewResult: {
         ...makeNormalizedReviewResult([inlineFinding, summaryOnlyFinding], [inlineFinding]),
-        findings: [{ ...carriedForwardFinding, managedFindingId: 11 }, inlineFinding, summaryOnlyFinding],
-        inlineFindings: [{ ...carriedForwardFinding, managedFindingId: 11 }, inlineFinding],
+        findings: [
+          { ...carriedForwardFinding, managedFindingId: ThreadId.make(11) },
+          inlineFinding,
+          summaryOnlyFinding,
+        ],
+        inlineFindings: [{ ...carriedForwardFinding, managedFindingId: ThreadId.make(11) }, inlineFinding],
         summaryOnlyFindings: [summaryOnlyFinding],
         unmappedNotes: ["Needs wider validation"],
       },
       retainedFindings: [
         {
-          existingThreadId: 11,
-          finding: { ...carriedForwardFinding, managedFindingId: 11 },
+          existingThreadId: ThreadId.make(11),
+          finding: { ...carriedForwardFinding, managedFindingId: ThreadId.make(11) },
           retentionReason: "outside-scope",
         },
       ],
@@ -155,13 +161,13 @@ describe("review summary", () => {
     const subjects = buildReviewSummarySubjects({
       reviewResult: {
         ...makeNormalizedReviewResult([inlineFinding], [inlineFinding]),
-        findings: [{ ...carriedForwardFinding, managedFindingId: 8 }, inlineFinding],
-        inlineFindings: [{ ...carriedForwardFinding, managedFindingId: 8 }, inlineFinding],
+        findings: [{ ...carriedForwardFinding, managedFindingId: ThreadId.make(8) }, inlineFinding],
+        inlineFindings: [{ ...carriedForwardFinding, managedFindingId: ThreadId.make(8) }, inlineFinding],
       },
       retainedFindings: [
         {
-          existingThreadId: 8,
-          finding: { ...carriedForwardFinding, managedFindingId: 8 },
+          existingThreadId: ThreadId.make(8),
+          finding: { ...carriedForwardFinding, managedFindingId: ThreadId.make(8) },
           retentionReason: "outside-scope",
         },
       ],
@@ -184,7 +190,7 @@ describe("review summary", () => {
       title: "Earlier issue",
       filePath: "src/example.ts",
       line: 4,
-      managedFindingId: 9,
+      managedFindingId: ThreadId.make(9),
     })
 
     const subjects = buildReviewSummarySubjects({
@@ -195,7 +201,7 @@ describe("review summary", () => {
       },
       retainedFindings: [
         {
-          existingThreadId: 9,
+          existingThreadId: ThreadId.make(9),
           finding: retainedFinding,
           retentionReason: "unresolved-existing",
         },

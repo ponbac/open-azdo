@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import type { Redacted } from "effect"
 import type { AzureContext } from "@open-azdo/azdo/context"
 import { AzureDevOpsClient, type CreateThreadContext, type WritableThreadStatus } from "@open-azdo/azdo/client"
-import type { ExistingThread } from "@open-azdo/azdo/schemas"
+import type { CommentId, ExistingThread, IdentityId, ThreadId } from "@open-azdo/azdo/schemas"
 
 import type { ReviewMode } from "./ReviewContext"
 import type { ThreadAction, ManagedThreads } from "./ThreadReconciliation"
@@ -13,11 +13,11 @@ export type PublishReviewInput = {
   readonly context: AzureContext
   readonly token: Redacted.Redacted<string>
   readonly dryRun: boolean
-  readonly authenticatedIdentity: string
+  readonly authenticatedIdentity: IdentityId
   readonly summaryContent: string
   readonly summaryVerdict: NormalizedReviewResult["verdict"]
   readonly inlineFindings: ReadonlyArray<ReviewFinding>
-  readonly resolvedManagedFindingIds: ReadonlyArray<number>
+  readonly resolvedManagedFindingIds: ReadonlyArray<ThreadId>
   readonly reviewMode: ReviewMode
   readonly scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
   readonly scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
@@ -57,7 +57,7 @@ const upsertThreadComment = Effect.fn("ReviewPublisher.upsertThreadComment")(fun
   content: string,
   threadContext: CreateThreadContext | undefined,
   existingThread: ExistingThread | undefined,
-  commentId: number | undefined,
+  commentId: CommentId | undefined,
   status: WritableThreadStatus,
 ) {
   if (!existingThread || !commentId) {
@@ -74,7 +74,7 @@ const upsertSummaryThread = (
   token: Redacted.Redacted<string>,
   content: string,
   existingThread: ExistingThread | undefined,
-  commentId: number | undefined,
+  commentId: CommentId | undefined,
   resolved: boolean,
 ) => upsertThreadComment(client, context, token, content, undefined, existingThread, commentId, resolved ? 2 : 1)
 
@@ -85,7 +85,7 @@ const upsertFindingThread = (
   content: string,
   finding: ReviewFinding,
   existingThread: ExistingThread | undefined,
-  commentId: number | undefined,
+  commentId: CommentId | undefined,
 ) =>
   upsertThreadComment(client, context, token, content, createInlineThreadContext(finding), existingThread, commentId, 1)
 
