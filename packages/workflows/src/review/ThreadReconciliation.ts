@@ -9,7 +9,7 @@ import {
   ReviewFindingSchema,
   type ReviewFinding,
 } from "./ReviewOutput"
-import type { ReviewMode } from "./ReviewContext"
+import { touchesLines, type LineRangesByFile } from "@open-azdo/core/git"
 
 const ManagedFindingStateSchema = Schema.Struct({
   kind: Schema.Literal("finding"),
@@ -116,15 +116,20 @@ export type ThreadAction =
       readonly existingThread: ExistingThread
     }
 
-type ReconcileThreadsInput = {
+export type ReconciliationScope =
+  | { readonly reviewMode: "skipped" }
+  | {
+      readonly reviewMode: "full" | "follow-up"
+      readonly scopedChangedLinesByFile: LineRangesByFile
+      readonly scopedDeletedLinesByFile: LineRangesByFile
+    }
+
+type ReconcileThreadsInput = ReconciliationScope & {
   readonly managedThreads: ManagedThreads
   readonly summaryContent: string
   readonly summaryVerdict: NormalizedReviewResult["verdict"]
   readonly inlineFindings: ReadonlyArray<ReviewFinding>
   readonly resolvedManagedFindingIds: ReadonlyArray<ThreadId>
-  readonly reviewMode: ReviewMode
-  readonly scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
-  readonly scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
 }
 
 const isActiveThreadStatus = (status: ExistingThread["status"]) =>
@@ -550,8 +555,8 @@ export const resolveManagedFindingLocation = (managedFinding: ExistingFindingThr
 /** Keeps prompt candidates and publication decisions on the same current-location scope rule. */
 export const managedFindingTouchesScopedDiff = (
   managedFinding: ExistingFindingThread,
-  scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>,
-  scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>,
+  scopedChangedLinesByFile: LineRangesByFile,
+  scopedDeletedLinesByFile: LineRangesByFile,
 ) => {
   const location = resolveManagedFindingLocation(managedFinding)
 
@@ -562,18 +567,10 @@ export const managedFindingTouchesScopedDiff = (
   const changedLines = scopedChangedLinesByFile.get(filePath)
   const deletedLines = scopedDeletedLinesByFile.get(filePath)
 
-  // Iterate the finite diff sets, not a model-controlled line range that could span billions.
-  const endLine = location.endLine ?? location.line
-
-  for (const line of changedLines ?? []) {
-    if (line >= location.line && line <= endLine) return true
-  }
-
-  for (const line of deletedLines ?? []) {
-    if (line >= location.line && line <= endLine) return true
-  }
-
-  return false
+  return (
+    touchesLines(changedLines, location.line, location.endLine) ||
+    touchesLines(deletedLines, location.line, location.endLine)
+  )
 }
 
 /**
@@ -586,8 +583,8 @@ const partitionActiveManagedFindingThreads = ({
   scopedDeletedLinesByFile,
 }: {
   readonly activeManagedFindingThreads: ReadonlyArray<ExistingFindingThread>
-  readonly scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
-  readonly scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
+  readonly scopedChangedLinesByFile: LineRangesByFile
+  readonly scopedDeletedLinesByFile: LineRangesByFile
 }): ManagedFindingThreadPartition => {
   const inScopeCandidates: ExistingFindingThread[] = []
   const retainedOutOfScopeFindings: ExistingFindingThread[] = []
@@ -644,8 +641,8 @@ export const mergeManagedReviewResult = ({
   reviewResult,
 }: {
   readonly managedThreads: ManagedThreads
-  readonly scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
-  readonly scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
+  readonly scopedChangedLinesByFile: LineRangesByFile
+  readonly scopedDeletedLinesByFile: LineRangesByFile
   readonly reviewResult: NormalizedReviewResult
 }): ManagedReviewMergeResult => {
   const activeManagedFindingThreads = listActiveManagedFindingThreads(managedThreads)
@@ -707,9 +704,7 @@ export const reconcileThreads = ({
   summaryVerdict,
   inlineFindings,
   resolvedManagedFindingIds,
-  reviewMode,
-  scopedChangedLinesByFile,
-  scopedDeletedLinesByFile,
+  ...scope
 }: ReconcileThreadsInput): ThreadAction[] => {
   const actions: ThreadAction[] = []
 
@@ -718,9 +713,11 @@ export const reconcileThreads = ({
     actions.push({ type: "close-thread", existingThread: managedThreads.failure.thread })
   }
 
-  if (reviewMode === "skipped") {
+  if (scope.reviewMode === "skipped") {
     return actions
   }
+
+  const { scopedChangedLinesByFile, scopedDeletedLinesByFile } = scope
 
   const activeManagedFindingThreads = listActiveManagedFindingThreads(managedThreads)
 

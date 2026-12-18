@@ -21,8 +21,6 @@ const reviewContext: ReviewContext = {
   changedFiles: [
     {
       path: "src/example.ts",
-      changedLineRanges: [{ start: 2, end: 3 }],
-      hunkHeaders: ["@@ -1 +1,2 @@"],
     },
   ],
   pullRequestThreads: {
@@ -185,42 +183,6 @@ describe("review prompt", () => {
       expect(prompt).toContain("This is a follow-up review.")
       expect(prompt).toContain("inspect any code as evidence")
       expect(prompt).toContain("Overall review time budget: 42s")
-    }),
-  )
-
-  it.effect("keeps the range-only manifest compact without embedding raw patches", () =>
-    Effect.gen(function* () {
-      const lineRanges = Array.from({ length: 200 }, (_, index) => ({
-        start: index * 5 + 1,
-        end: index * 5 + 3,
-      }))
-
-      const prompt = yield* buildReviewPrompt(
-        undefined,
-        {
-          pullRequest: {
-            title: "Large PR",
-            description: "Touches a lot of lines",
-          },
-          reviewMode: "full",
-          pullRequestBaseRef: "base",
-          baseRef: "base",
-          headRef: "HEAD",
-          deletedFiles: [],
-          changedFiles: [
-            {
-              path: "src/example.ts",
-              changedLineRanges: lineRanges,
-              hunkHeaders: ["@@ -1,3 +1,3 @@"],
-            },
-          ],
-        } satisfies ReviewContext,
-        Duration.minutes(10),
-      ).pipe(Effect.provide(BaseRuntimeLayer), withSilentLogs)
-
-      expect(prompt.length).toBeLessThan(15_000)
-      expect(prompt).toContain('"changedLineRanges"')
-      expect(prompt).not.toContain("diff --git")
     }),
   )
 

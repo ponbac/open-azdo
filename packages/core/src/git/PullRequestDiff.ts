@@ -1,33 +1,23 @@
 import { Duration, Effect } from "effect"
 
 import { GitCommandError, MissingGitHistoryError } from "../errors"
+import { createPatchParser, type LineRangesByFile } from "./PatchParser"
 import { GitExec } from "./Services/GitExec"
 
 export type PullRequestDiff = {
   readonly baseRef: string
   readonly headRef: string
-  readonly diffText: string
   /** Non-deleted paths from Git status metadata, including files without textual hunks. */
   readonly changedFiles: string[]
   /** Whole-file deletions from Git status metadata, including files with no textual hunks. */
   readonly deletedFiles: string[]
   /** Renamed destination to its previous path. */
   readonly renamedFromByFile: ReadonlyMap<string, string>
-  readonly changedLinesByFile: Map<string, Set<number>>
-  readonly deletedLinesByFile: Map<string, Set<number>>
+  readonly changedLinesByFile: LineRangesByFile
+  readonly deletedLinesByFile: LineRangesByFile
 }
 
-export type DiffFile = {
-  readonly path: string
-  readonly patch: string
-}
-
-export type LineRange = {
-  readonly start: number
-  readonly end: number
-}
-
-export type ResolvePullRequestDiffInput = {
+export type ResolvePullRequestRangeInput = {
   readonly workspace: string
   readonly targetBranch: string | undefined
 }
@@ -55,198 +45,6 @@ export type HasTargetMergeCommitInRangeInput = {
   readonly headRef: string
   readonly currentTargetRef: string
 }
-
-/** Splits reviewable right-side file patches using the same decoded paths as the line maps. */
-export const splitDiffByFile = (diffText: string): DiffFile[] => parseDiff(diffText).files
-
-export const compressChangedLines = (changedLines: ReadonlySet<number>): LineRange[] => {
-  const sortedLines = [...changedLines].sort((left, right) => left - right)
-  const [firstLine, ...rest] = sortedLines
-
-  if (firstLine === undefined) {
-    return []
-  }
-
-  const ranges: LineRange[] = []
-  let start = firstLine
-  let previous = firstLine
-
-  for (const line of rest) {
-    if (line === previous + 1) {
-      previous = line
-      continue
-    }
-
-    ranges.push({ start, end: previous })
-    start = line
-    previous = line
-  }
-
-  ranges.push({ start, end: previous })
-
-  return ranges
-}
-
-export const extractHunkHeaders = (patch: string) =>
-  patch
-    .split("\n")
-    .filter((line) => line.startsWith("@@"))
-    .map((line) => line.trim())
-
-/** Decodes Git's C-quoted path bytes, retaining literal backslashes and filename whitespace. */
-const decodeDiffPath = (headerPath: string) => {
-  // Git appends a header separator tab to some unquoted names containing spaces.
-  const path = headerPath.endsWith("\t") ? headerPath.slice(0, -1) : headerPath
-
-  if (!path.startsWith('"') || !path.endsWith('"')) {
-    return path
-  }
-
-  return path.slice(1, -1).replace(/\\[abfnrtv"\\]|(?:\\[0-7]{1,3})+/g, (escaped) => {
-    switch (escaped) {
-      case "\\a":
-        return "\x07"
-      case "\\b":
-        return "\b"
-      case "\\f":
-        return "\f"
-      case "\\n":
-        return "\n"
-      case "\\r":
-        return "\r"
-      case "\\t":
-        return "\t"
-      case "\\v":
-        return "\v"
-      case '\\"':
-        return '"'
-      case "\\\\":
-        return "\\"
-      default: {
-        // Non-ASCII names use octal UTF-8 bytes, so decode the complete byte run together.
-        const bytes = Array.from(escaped.matchAll(/\\[0-7]{1,3}/g), (match) => Number.parseInt(match[0].slice(1), 8))
-
-        return new TextDecoder().decode(Uint8Array.from(bytes))
-      }
-    }
-  })
-}
-
-const parseDiffPath = (line: string, side: "a" | "b") => {
-  const path = decodeDiffPath(line.slice(4))
-  const prefix = `${side}/`
-
-  return path.startsWith(prefix) ? path.slice(prefix.length) : undefined
-}
-
-type DiffHunk = {
-  leftLine: number
-  rightLine: number
-  leftRemaining: number
-  rightRemaining: number
-}
-
-/** Reads both line origins and counts; omitted counts mean one line, while explicit zero stays zero. */
-const parseDiffHunk = (line: string): DiffHunk | undefined => {
-  const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
-
-  if (match?.[1] === undefined || match[3] === undefined) {
-    return undefined
-  }
-
-  return {
-    leftLine: Number.parseInt(match[1], 10),
-    rightLine: Number.parseInt(match[3], 10),
-    leftRemaining: Number.parseInt(match[2] ?? "1", 10),
-    rightRemaining: Number.parseInt(match[4] ?? "1", 10),
-  }
-}
-
-const getOrCreateLineSet = (map: Map<string, Set<number>>, filePath: string) => {
-  const existingLines = map.get(filePath)
-
-  if (existingLines) {
-    return existingLines
-  }
-
-  const lines = new Set<number>()
-  map.set(filePath, lines)
-
-  return lines
-}
-
-/** Parses file headers outside counted hunks so source text cannot replace a file's identity. */
-const parseDiff = (diffText: string) => {
-  const files: DiffFile[] = []
-  const changedLinesByFile = new Map<string, Set<number>>()
-  const deletedLinesByFile = new Map<string, Set<number>>()
-
-  // Git records are LF-delimited; multiline ^ also matches CR and Unicode characters inside source text.
-  for (const chunk of diffText.split(/(?<![^\n])diff --git /).filter(Boolean)) {
-    const patch = `diff --git ${chunk}`
-    let leftPath: string | undefined
-    let rightPath: string | undefined
-    let hunk: DiffHunk | undefined
-
-    for (const line of patch.split("\n")) {
-      // No-newline markers describe the preceding line and consume neither side's count.
-      if (line.startsWith("\\")) {
-        continue
-      }
-
-      if (hunk !== undefined) {
-        if (line.startsWith("+")) {
-          if (rightPath !== undefined) {
-            getOrCreateLineSet(changedLinesByFile, rightPath).add(hunk.rightLine)
-          }
-
-          hunk.rightLine += 1
-          hunk.rightRemaining -= 1
-        } else if (line.startsWith("-")) {
-          if (leftPath !== undefined) {
-            getOrCreateLineSet(deletedLinesByFile, leftPath).add(hunk.leftLine)
-          }
-
-          hunk.leftLine += 1
-          hunk.leftRemaining -= 1
-        } else if (line.startsWith(" ")) {
-          hunk.leftLine += 1
-          hunk.rightLine += 1
-          hunk.leftRemaining -= 1
-          hunk.rightRemaining -= 1
-        }
-
-        if (hunk.leftRemaining === 0 && hunk.rightRemaining === 0) {
-          hunk = undefined
-        }
-
-        continue
-      }
-
-      if (line.startsWith("--- ")) {
-        leftPath = parseDiffPath(line, "a")
-      } else if (line.startsWith("+++ ")) {
-        rightPath = parseDiffPath(line, "b")
-      } else {
-        hunk = parseDiffHunk(line)
-      }
-    }
-
-    // Deleted files have no reviewable right-side patch, but retain their removed-line map.
-    if (rightPath !== undefined) {
-      files.push({ path: rightPath, patch })
-    }
-  }
-
-  return {
-    files,
-    changedLinesByFile,
-    deletedLinesByFile,
-  }
-}
-
-export const extractChangedLinesByFile = (diffText: string): Map<string, Set<number>> =>
-  parseDiff(diffText).changedLinesByFile
 
 /**
  * Prefer the fetched remote-tracking ref over local branch names so PR workspaces do not
@@ -447,63 +245,73 @@ const parseDiffStatus = Effect.fn("Git.parseDiffStatus")(function* (output: stri
   return { changedFiles, deletedFiles, renamedFromByFile }
 })
 
-/** Collects bounded patch data and authoritative file identities for one commit range. */
-export const resolveDiffRange = ({ workspace, baseRef, headRef }: ResolveDiffRangeInput) =>
-  Effect.gen(function* () {
-    const git = yield* GitExec
+const MAX_BUFFERED_DIFF_BYTES = 64 * 1024 * 1024
 
-    // Patch and path metadata grow with the review range; short ref/history commands retain their defaults.
-    const diffOptions = {
-      cwd: workspace,
-      maxOutputBytes: 64 * 1024 * 1024,
-      timeout: Duration.minutes(2),
-    }
+/** Force the framing and prefixes consumed by the parser, regardless of checkout preferences. */
+const patchCommand = ({ workspace, baseRef, headRef }: ResolveDiffRangeInput) => ({
+  cwd: workspace,
+  operation: "Git.resolveDiffRange.diff",
+  timeout: Duration.minutes(2),
+  args: [
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "diff",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--unified=3",
+    "--find-renames",
+    "--no-color",
+    baseRef,
+    headRef,
+  ],
+})
 
-    const diff = yield* git.execute({
-      ...diffOptions,
-      operation: "Git.resolveDiffRange.diff",
-      args: [
-        "-c",
-        "core.quotePath=false",
-        "-c",
-        "diff.suppressBlankEmpty=false",
-        "diff",
-        // The parser owns canonical a/b headers independently of the checkout's diff preferences.
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--unified=3",
-        "--find-renames",
-        "--no-color",
-        baseRef,
-        headRef,
-      ],
-    })
+/** Stream the selected patch for comment placement; status also covers paths without textual hunks. */
+export const resolveDiffRange = Effect.fn("Git.resolveDiffRange")(function* (input: ResolveDiffRangeInput) {
+  const git = yield* GitExec
+  const { workspace, baseRef, headRef } = input
 
-    const fileStatus = yield* git.execute({
-      ...diffOptions,
-      operation: "Git.resolveDiffRange.fileStatus",
-      args: ["diff", "--name-status", "-z", "--find-renames", baseRef, headRef],
-    })
-
-    const { changedFiles, deletedFiles, renamedFromByFile } = yield* parseDiffStatus(fileStatus.stdout, workspace)
-
-    const { changedLinesByFile, deletedLinesByFile } = parseDiff(diff.stdout)
-
-    return {
-      baseRef,
-      headRef,
-      diffText: diff.stdout,
-      changedFiles,
-      deletedFiles,
-      renamedFromByFile,
-      changedLinesByFile,
-      deletedLinesByFile,
-    } satisfies PullRequestDiff
+  const fileStatus = yield* git.execute({
+    operation: "Git.resolveDiffRange.fileStatus",
+    cwd: workspace,
+    timeout: Duration.minutes(2),
+    maxOutputBytes: MAX_BUFFERED_DIFF_BYTES,
+    args: ["diff", "--name-status", "-z", "--find-renames", baseRef, headRef],
   })
 
-export const resolveTargetRef = ({ workspace, targetBranch }: ResolvePullRequestDiffInput) =>
+  const inventory = yield* parseDiffStatus(fileStatus.stdout, workspace)
+  const parser = createPatchParser(workspace)
+  yield* git.execute({ ...patchCommand(input), onStdout: parser.write })
+  const { changedLinesByFile, deletedLinesByFile } = yield* parser.finish()
+
+  return { baseRef, headRef, ...inventory, changedLinesByFile, deletedLinesByFile } satisfies PullRequestDiff
+})
+
+/** Only sandbox captures persist the full PR and individual right-side patches for the preview. */
+export const captureDiff = Effect.fn("Git.captureDiff")(function* (input: ResolveDiffRangeInput) {
+  const git = yield* GitExec
+  const { stdout: diffText } = yield* git.execute({ ...patchCommand(input), maxOutputBytes: MAX_BUFFERED_DIFF_BYTES })
+  const files = []
+  // LF is the only Git record delimiter. Multiline ^ also matches CR and Unicode inside source text.
+
+  for (const patch of diffText.split(/(?<=\n)(?=diff --git )/)) {
+    const parser = createPatchParser(input.workspace)
+    parser.write(patch)
+    const { rightPath, changedLinesByFile } = yield* parser.finish()
+
+    if (rightPath !== undefined) {
+      files.push({ path: rightPath, patch, changedLineRanges: changedLinesByFile.get(rightPath) ?? [] })
+    }
+  }
+
+  return { baseRef: input.baseRef, headRef: input.headRef, diffText, files }
+})
+
+export const resolveTargetRef = ({ workspace, targetBranch }: ResolvePullRequestRangeInput) =>
   Effect.gen(function* () {
     if (!targetBranch) {
       return yield* new MissingGitHistoryError({
@@ -538,12 +346,12 @@ export const resolveTargetRef = ({ workspace, targetBranch }: ResolvePullRequest
  * This covers both synthetic Azure Pipelines merge checkouts and source-branch merge commits that
  * have already merged the target branch locally.
  */
-export const resolvePullRequestDiff = (input: ResolvePullRequestDiffInput) =>
+export const resolvePullRequestRange = (input: ResolvePullRequestRangeInput) =>
   Effect.gen(function* () {
     const targetRef = yield* resolveTargetRef(input)
-    const targetCommit = yield* resolveCommitRef(input.workspace, "Git.resolvePullRequestDiff.targetCommit", targetRef)
+    const targetCommit = yield* resolveCommitRef(input.workspace, "Git.resolvePullRequestRange.targetCommit", targetRef)
 
-    const parents = yield* runGit(input.workspace, "Git.resolvePullRequestDiff.revList", [
+    const parents = yield* runGit(input.workspace, "Git.resolvePullRequestRange.revList", [
       "rev-list",
       "--parents",
       "-n",
@@ -551,29 +359,32 @@ export const resolvePullRequestDiff = (input: ResolvePullRequestDiffInput) =>
       "HEAD",
     ])
 
-    const hashes = parents.stdout.trim().split(/\s+/)
+    // Hold both SHAs stable across model inspection and the later sandbox capture.
+    const [headRef, ...parentRefs] = parents.stdout.trim().split(/\s+/)
+
+    if (!headRef) {
+      return yield* new MissingGitHistoryError({
+        message: "Could not resolve the checked-out commit.",
+        remediation: "Check out the pull request before running the review.",
+      })
+    }
 
     let baseRef = ""
-    const headRef = "HEAD"
-    const matchingTargetParent = hashes.slice(1).find((hash) => hash === targetCommit)
+    const matchingTargetParent = parentRefs.find((hash) => hash === targetCommit)
 
     if (matchingTargetParent) {
       // The current HEAD is a merge commit. Match the target tip to the correct parent instead of
       // assuming HEAD^1 is always the synthetic merge base.
       baseRef = matchingTargetParent
     } else {
-      const mergeBase = yield* runGit(input.workspace, "Git.resolvePullRequestDiff.mergeBase", [
+      const mergeBase = yield* runGit(input.workspace, "Git.resolvePullRequestRange.mergeBase", [
         "merge-base",
-        targetRef,
-        "HEAD",
+        targetCommit,
+        headRef,
       ])
 
       baseRef = mergeBase.stdout.trim()
     }
 
-    return yield* resolveDiffRange({
-      workspace: input.workspace,
-      baseRef,
-      headRef,
-    })
+    return { baseRef, headRef }
   })

@@ -4,20 +4,18 @@ import { dirname, join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer } from "effect"
 
+import { createPatchParser } from "../src/git/PatchParser"
 import { ProcessRunner, type ExecuteCommandInput } from "@open-azdo/core/process-runner"
 
 import {
   GitExec,
   GitExecLive,
-  compressChangedLines,
-  extractHunkHeaders,
-  extractChangedLinesByFile,
+  captureDiff,
   hasTargetMergeCommitInRange,
   isAncestor,
   resolveDiffRange,
-  resolvePullRequestDiff,
+  resolvePullRequestRange,
   resolveReviewedSourceCommit,
-  splitDiffByFile,
   type ExecuteGitInput,
 } from "@open-azdo/core/git"
 import {
@@ -37,53 +35,40 @@ const withTempRepo = <T extends { readonly repoDir: string }>(create: () => Prom
   )
 
 describe("git", () => {
-  it("compresses changed lines into contiguous ranges", () => {
-    expect(compressChangedLines(new Set([3, 4, 5, 9, 10, 14]))).toEqual([
-      { start: 3, end: 5 },
-      { start: 9, end: 10 },
-      { start: 14, end: 14 },
-    ])
-  })
-
-  it("extracts hunk headers from a patch", () => {
-    const patch = [
-      "diff --git a/src/example.ts b/src/example.ts",
-      "--- a/src/example.ts",
-      "+++ b/src/example.ts",
-      "@@ -1,3 +1,5 @@",
-      " export const value = 1",
-      "@@ -10,2 +12,4 @@ export function next() {",
-      " }",
-    ].join("\n")
-
-    expect(extractHunkHeaders(patch)).toEqual(["@@ -1,3 +1,5 @@", "@@ -10,2 +12,4 @@ export function next() {"])
-  })
+  it.effect("rejects a patch ending inside a hunk instead of returning partial ranges", () =>
+    Effect.gen(function* () {
+      const parser = createPatchParser("/tmp")
+      parser.write("--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n-old\n+added\n")
+      const error = yield* parser.finish().pipe(Effect.flip)
+      expect(error._tag).toBe("@open-azdo/core/GitCommandError")
+    }),
+  )
 
   it.live("resolves synthetic merge commits against HEAD^1", () =>
     Effect.gen(function* () {
-      const { repoDir, mainSha } = yield* withTempRepo(createSyntheticMergeRepo)
+      const { repoDir, mainSha, mergeSha } = yield* withTempRepo(createSyntheticMergeRepo)
 
-      const diff = yield* resolvePullRequestDiff({
+      const diff = yield* resolvePullRequestRange({
         workspace: repoDir,
         targetBranch: "refs/heads/main",
       }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.baseRef).toBe(mainSha)
-      expect(diff.changedFiles).toContain("src/example.ts")
+      expect(diff.headRef).toBe(mergeSha)
     }),
   )
 
   it.live("resolves source-branch merges against the parent that matches the target branch", () =>
     Effect.gen(function* () {
-      const { repoDir, targetSha } = yield* withTempRepo(createTargetMergeFollowUpRepo)
+      const { repoDir, targetSha, headSha } = yield* withTempRepo(createTargetMergeFollowUpRepo)
 
-      const diff = yield* resolvePullRequestDiff({
+      const diff = yield* resolvePullRequestRange({
         workspace: repoDir,
         targetBranch: "refs/heads/main",
       }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.baseRef).toBe(targetSha)
-      expect(diff.changedFiles).toEqual(["src/example.ts"])
+      expect(diff.headRef).toBe(headSha)
     }),
   )
 
@@ -152,7 +137,7 @@ describe("git", () => {
       expect(diff.baseRef).toBe(mainSha)
       expect(diff.headRef).toBe(featureSha)
       expect(diff.changedFiles).toEqual(["src/example.ts"])
-      expect(diff.deletedLinesByFile).toEqual(new Map([["src/example.ts", new Set([1])]]))
+      expect(diff.deletedLinesByFile).toEqual(new Map([["src/example.ts", [{ start: 1, end: 1 }]]]))
 
       const empty = yield* resolveDiffRange({ workspace: repoDir, baseRef: featureSha, headRef: featureSha }).pipe(
         Effect.provide(RealGitExecLayer),
@@ -165,7 +150,7 @@ describe("git", () => {
     }),
   )
 
-  it.live("collects a real diff above one megabyte with bounded diff-specific command options", () =>
+  it.live("streams a multi-megabyte patch into one interval per side", () =>
     Effect.gen(function* () {
       const { repoDir } = yield* withTempRepo(createFixtureRepo)
       const lines = 8192
@@ -201,15 +186,10 @@ describe("git", () => {
         )
       }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
-      expect(Buffer.byteLength(diff.diffText)).toBeGreaterThan(1_000_000)
-      expect(diff.changedLinesByFile.get("src/large.txt")?.size).toBe(lines)
-      expect(diff.deletedLinesByFile.get("src/large.txt")?.size).toBe(lines)
-      expect(calls).toHaveLength(2)
-
-      for (const call of calls) {
-        expect(call.timeout).toEqual(Duration.minutes(2))
-        expect(call.maxOutputBytes).toBe(64 * 1024 * 1024)
-      }
+      expect(diff.changedLinesByFile.get("src/large.txt")).toEqual([{ start: 1, end: lines }])
+      expect(diff.deletedLinesByFile.get("src/large.txt")).toEqual([{ start: 1, end: lines }])
+      expect(calls.filter((call) => call.onStdout)).toHaveLength(1)
+      expect(calls.find((call) => call.onStdout)?.timeout).toEqual(Duration.minutes(2))
     }),
   )
 
@@ -311,7 +291,7 @@ describe("git", () => {
       expect(diff.changedFiles).toEqual([])
       expect(new Set(diff.deletedFiles)).toEqual(new Set(paths))
       expect(diff.renamedFromByFile).toEqual(new Map())
-      expect(diff.deletedLinesByFile).toEqual(new Map([[unusualPath, new Set([1])]]))
+      expect(diff.deletedLinesByFile).toEqual(new Map([[unusualPath, [{ start: 1, end: 1 }]]]))
     }),
   )
 
@@ -365,13 +345,14 @@ describe("git", () => {
       ])
 
       expect(new Set(diff.changedFiles)).toEqual(new Set(paths))
-      expect(new Set(splitDiffByFile(diff.diffText).map((file) => file.path))).toEqual(new Set(paths))
-      expect(new Set(splitDiffByFile(quotedPatch).map((file) => file.path))).toEqual(new Set(paths))
 
-      const expectedLines = new Map(paths.map((path) => [path, new Set([2])] as const))
+      const expectedLines = new Map(paths.map((path) => [path, [{ start: 2, end: 2 }]] as const))
       expect(diff.changedLinesByFile).toEqual(expectedLines)
       expect(diff.deletedLinesByFile).toEqual(expectedLines)
-      expect(extractChangedLinesByFile(quotedPatch)).toEqual(expectedLines)
+      const parser = createPatchParser(repoDir)
+
+      for (const char of quotedPatch) parser.write(char)
+      expect((yield* parser.finish()).changedLinesByFile).toEqual(expectedLines)
     }),
   )
 
@@ -403,18 +384,17 @@ describe("git", () => {
 
       expect(diff.changedLinesByFile).toEqual(
         new Map([
-          ["src/added.txt", new Set([1, 2])],
-          ["src/headers.txt", new Set([2, 3])],
-          ["src/no-newline.txt", new Set([3])],
+          ["src/added.txt", [{ start: 1, end: 2 }]],
+          ["src/headers.txt", [{ start: 2, end: 3 }]],
+          ["src/no-newline.txt", [{ start: 3, end: 3 }]],
         ]),
       )
       expect(diff.deletedLinesByFile).toEqual(
         new Map([
-          ["src/headers.txt", new Set([2, 3])],
-          ["src/no-newline.txt", new Set([3])],
+          ["src/headers.txt", [{ start: 2, end: 3 }]],
+          ["src/no-newline.txt", [{ start: 3, end: 3 }]],
         ]),
       )
-      expect(new Set(splitDiffByFile(diff.diffText).map((file) => file.path))).toEqual(new Set(diff.changedFiles))
     }),
   )
 
@@ -453,8 +433,20 @@ describe("git", () => {
         withSilentLogs,
       )
 
-      expect(diff.changedLinesByFile).toEqual(new Map(paths.map((path) => [path, new Set([3, 5])] as const)))
-      expect(new Set(splitDiffByFile(diff.diffText).map((file) => file.path))).toEqual(new Set(paths))
+      expect(diff.changedLinesByFile).toEqual(
+        new Map(
+          paths.map(
+            (path) =>
+              [
+                path,
+                [
+                  { start: 3, end: 3 },
+                  { start: 5, end: 5 },
+                ],
+              ] as const,
+          ),
+        ),
+      )
     }),
   )
 
@@ -485,13 +477,20 @@ describe("git", () => {
         withSilentLogs,
       )
 
-      expect(diff.diffText).toContain("rename from")
+      const captured = yield* captureDiff({ workspace: repoDir, baseRef, headRef: "HEAD" }).pipe(
+        Effect.provide(RealGitExecLayer),
+        withSilentLogs,
+      )
+
+      expect(captured.diffText).toContain("rename from")
+      expect(captured.files).toEqual([
+        { path: newPath, patch: captured.diffText, changedLineRanges: [{ start: 8, end: 8 }] },
+      ])
       expect(diff.changedFiles).toEqual([newPath])
       expect(diff.deletedFiles).toEqual([])
       expect(diff.renamedFromByFile).toEqual(new Map([[newPath, oldPath]]))
-      expect(diff.changedLinesByFile).toEqual(new Map([[newPath, new Set([8])]]))
-      expect(diff.deletedLinesByFile).toEqual(new Map([[oldPath, new Set([8])]]))
-      expect(splitDiffByFile(diff.diffText).map((file) => file.path)).toEqual([newPath])
+      expect(diff.changedLinesByFile).toEqual(new Map([[newPath, [{ start: 8, end: 8 }]]]))
+      expect(diff.deletedLinesByFile).toEqual(new Map([[oldPath, [{ start: 8, end: 8 }]]]))
     }),
   )
 
@@ -506,9 +505,9 @@ describe("git", () => {
       }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs)
 
       expect(diff.changedFiles).toEqual(["src/example.ts"])
-      expect(diff.changedLinesByFile.get("src/example.ts") ?? new Set()).toEqual(new Set<number>())
+      expect(diff.changedLinesByFile.has("src/example.ts")).toBe(false)
       expect(diff.deletedFiles).toEqual([])
-      expect(diff.deletedLinesByFile).toEqual(new Map([["src/example.ts", new Set([2])]]))
+      expect(diff.deletedLinesByFile).toEqual(new Map([["src/example.ts", [{ start: 2, end: 2 }]]]))
     }),
   )
 
@@ -525,7 +524,7 @@ describe("git", () => {
       expect(diff.changedFiles).toEqual([])
       expect(diff.deletedFiles).toEqual(["src/obsolete.ts"])
       expect(diff.changedLinesByFile).toEqual(new Map())
-      expect(diff.deletedLinesByFile).toEqual(new Map([["src/obsolete.ts", new Set([1])]]))
+      expect(diff.deletedLinesByFile).toEqual(new Map([["src/obsolete.ts", [{ start: 1, end: 1 }]]]))
     }),
   )
 
@@ -569,7 +568,7 @@ describe("git", () => {
     Effect.gen(function* () {
       const { repoDir } = yield* withTempRepo(createFixtureRepo)
 
-      const failure = yield* resolvePullRequestDiff({
+      const failure = yield* resolvePullRequestRange({
         workspace: repoDir,
         targetBranch: undefined,
       }).pipe(Effect.provide(RealGitExecLayer), withSilentLogs, Effect.flip)

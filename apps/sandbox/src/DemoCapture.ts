@@ -300,18 +300,8 @@ export const demoCapture: SandboxCapture = decodeSandboxCapture({
           pullRequestBaseRef: "9f89ac4b69f90e2e2a57e8dfc32b28a4c68c0f10",
           baseRef: "9f89ac4b69f90e2e2a57e8dfc32b28a4c68c0f10",
           headRef: "83f6d4caa7419999d8974cb0350c5ad7b6206c6b",
-          changedFiles: [
-            {
-              path: "src/review/ReviewPanel.tsx",
-              changedLineRanges: [{ start: 31, end: 38 }],
-              hunkHeaders: ["@@ -30,7 +30,15 @@ export function ReviewPanel()"],
-            },
-            {
-              path: "src/review/LegacyGate.ts",
-              changedLineRanges: [{ start: 1, end: 10 }],
-              hunkHeaders: ["@@ -1,10 +0,0 @@"],
-            },
-          ],
+          changedFiles: [{ path: "src/review/ReviewPanel.tsx" }],
+          deletedFiles: ["src/review/LegacyGate.ts"],
           pullRequestThreads: {
             omittedCount: 1,
             items: [

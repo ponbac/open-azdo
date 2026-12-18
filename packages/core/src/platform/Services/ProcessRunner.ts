@@ -19,6 +19,8 @@ export type ExecuteCommandInput = {
   readonly stdin?: string
   readonly timeout?: Duration
   readonly maxOutputBytes?: number
+  /** Consume decoded stdout as it arrives instead of collecting it into the bounded result. */
+  readonly onStdout?: (chunk: string) => void
   readonly allowNonZeroExit?: boolean
 }
 

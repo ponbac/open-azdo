@@ -12,9 +12,9 @@ import {
   hasTargetMergeCommitInRange,
   isAncestor,
   resolveDiffRange,
-  resolvePullRequestDiff,
+  resolvePullRequestRange,
   resolveReviewedSourceCommit,
-  type PullRequestDiff,
+  type LineRangesByFile,
 } from "@open-azdo/core/git"
 import { formatFailureCause, logError, logInfo } from "@open-azdo/core/logging"
 import { OpenCodeOutputError } from "@open-azdo/core/errors"
@@ -41,6 +41,7 @@ import {
 } from "./ReviewSummary"
 import { buildReviewSummaryPrompt } from "./ReviewSummaryPrompt"
 import {
+  type ReconciliationScope,
   SKIPPED_REVIEW_SUMMARY,
   buildManagedReviewState,
   buildSummaryComment,
@@ -78,13 +79,11 @@ type ReviewWorkflowOutput = {
   readonly skipped: boolean
 }
 
-type ResolvedReviewScope = {
-  readonly scopedDiff: PullRequestDiff
-  readonly previousReviewedCommit: string | undefined
-} & (
-  | { readonly reviewMode: "full" | "follow-up" }
+type GitRange = { readonly baseRef: string; readonly headRef: string }
+
+type ResolvedReviewScope =
+  | { readonly reviewMode: "full" | "follow-up"; readonly range: GitRange }
   | { readonly reviewMode: "skipped"; readonly previousSummaryState: ManagedReviewState }
-)
 
 export type ReviewResultSource = "structured" | "repaired" | "fallback"
 
@@ -92,9 +91,7 @@ export type PlannedReviewWorkflow = {
   readonly metadata: PullRequestMetadata
   readonly connectedWorkItems: ReadonlyArray<PullRequestWorkItem>
   readonly existingThreads: ReadonlyArray<ExistingThread>
-  readonly fullPullRequestDiff: PullRequestDiff
-  readonly scopedDiff: PullRequestDiff
-  readonly reviewContext: ReturnType<typeof buildReviewContext>
+  readonly scope: ReconciliationScope
   readonly prompt?: string
   readonly openCodeResult?: OpenCodeRunResult
   readonly reviewResult?: NormalizedReviewResult
@@ -110,7 +107,6 @@ export type PlannedReviewWorkflow = {
   readonly inlineFindings: ReadonlyArray<ReviewFinding>
   readonly resolvedManagedFindingIds: ReadonlyArray<ThreadId>
   readonly actions: ReturnType<typeof reconcileThreads>
-  readonly reviewMode: ReviewMode
   readonly output: ReviewWorkflowOutput
 }
 
@@ -140,12 +136,12 @@ const writeStdout = Effect.fn("ReviewWorkflow.writeStdout")(function* (text: str
 
 const resolveReviewScope = ({
   config,
-  fullPullRequestDiff,
+  pullRequestRange,
   reviewedSourceCommit,
   previousSummaryState,
 }: {
   readonly config: ReviewWorkflowConfig
-  readonly fullPullRequestDiff: PullRequestDiff
+  readonly pullRequestRange: GitRange
   readonly reviewedSourceCommit: string
   readonly previousSummaryState: ManagedReviewState | undefined
 }) =>
@@ -153,12 +149,10 @@ const resolveReviewScope = ({
     const previousReviewedCommit = previousSummaryState?.reviewedCommit
     const previousPullRequestBaseRef = previousSummaryState?.pullRequestBaseRef
 
+    const full = { reviewMode: "full", range: pullRequestRange } satisfies ResolvedReviewScope
+
     if (!previousSummaryState || !previousReviewedCommit) {
-      return {
-        reviewMode: "full",
-        scopedDiff: fullPullRequestDiff,
-        previousReviewedCommit,
-      } satisfies ResolvedReviewScope
+      return full
     }
 
     if (previousReviewedCommit === reviewedSourceCommit) {
@@ -167,22 +161,16 @@ const resolveReviewScope = ({
           previousReviewedCommit,
           reviewedSourceCommit,
           previousPullRequestBaseRef,
-          currentPullRequestBaseRef: fullPullRequestDiff.baseRef,
+          currentPullRequestBaseRef: pullRequestRange.baseRef,
         })
 
-        return {
-          reviewMode: "full",
-          scopedDiff: fullPullRequestDiff,
-          previousReviewedCommit,
-        } satisfies ResolvedReviewScope
+        return full
       }
 
-      if (previousPullRequestBaseRef === fullPullRequestDiff.baseRef) {
+      if (previousPullRequestBaseRef === pullRequestRange.baseRef) {
         return {
           reviewMode: "skipped",
           previousSummaryState,
-          scopedDiff: fullPullRequestDiff,
-          previousReviewedCommit,
         } satisfies ResolvedReviewScope
       }
 
@@ -190,14 +178,10 @@ const resolveReviewScope = ({
         previousReviewedCommit,
         reviewedSourceCommit,
         previousPullRequestBaseRef,
-        currentPullRequestBaseRef: fullPullRequestDiff.baseRef,
+        currentPullRequestBaseRef: pullRequestRange.baseRef,
       })
 
-      return {
-        reviewMode: "full",
-        scopedDiff: fullPullRequestDiff,
-        previousReviewedCommit,
-      } satisfies ResolvedReviewScope
+      return full
     }
 
     const previousCommitIsAncestor = yield* isAncestor({
@@ -211,7 +195,7 @@ const resolveReviewScope = ({
         workspace: config.workspace,
         baseRef: previousReviewedCommit,
         headRef: reviewedSourceCommit,
-        currentTargetRef: fullPullRequestDiff.baseRef,
+        currentTargetRef: pullRequestRange.baseRef,
       }).pipe(Effect.orElseSucceed(() => undefined))
 
       if (followUpContainsTargetMerge === true) {
@@ -220,15 +204,11 @@ const resolveReviewScope = ({
           {
             previousReviewedCommit,
             reviewedSourceCommit,
-            currentPullRequestBaseRef: fullPullRequestDiff.baseRef,
+            currentPullRequestBaseRef: pullRequestRange.baseRef,
           },
         )
 
-        return {
-          reviewMode: "full",
-          scopedDiff: fullPullRequestDiff,
-          previousReviewedCommit,
-        } satisfies ResolvedReviewScope
+        return full
       }
 
       if (followUpContainsTargetMerge === undefined) {
@@ -237,25 +217,19 @@ const resolveReviewScope = ({
           {
             previousReviewedCommit,
             reviewedSourceCommit,
-            currentPullRequestBaseRef: fullPullRequestDiff.baseRef,
+            currentPullRequestBaseRef: pullRequestRange.baseRef,
           },
         )
 
-        return {
-          reviewMode: "full",
-          scopedDiff: fullPullRequestDiff,
-          previousReviewedCommit,
-        } satisfies ResolvedReviewScope
+        return full
       }
 
       return {
         reviewMode: "follow-up",
-        scopedDiff: yield* resolveDiffRange({
-          workspace: config.workspace,
+        range: {
           baseRef: previousReviewedCommit,
           headRef: reviewedSourceCommit,
-        }),
-        previousReviewedCommit,
+        },
       } satisfies ResolvedReviewScope
     }
 
@@ -274,11 +248,7 @@ const resolveReviewScope = ({
       })
     }
 
-    return {
-      reviewMode: "full",
-      scopedDiff: fullPullRequestDiff,
-      previousReviewedCommit,
-    } satisfies ResolvedReviewScope
+    return full
   })
 
 /**
@@ -327,7 +297,7 @@ const decodeStructuredReviewResult = Effect.fn("ReviewWorkflow.decodeReviewResul
   managedFindingCandidateIds,
 }: {
   readonly openCodeResult: OpenCodeRunResult
-  readonly changedLinesByFile: Map<string, Set<number>>
+  readonly changedLinesByFile: LineRangesByFile
   readonly managedFindingCandidateIds: ReadonlySet<ThreadId>
 }) {
   const decoded = yield* decodeModelOutput(openCodeResult, (payload) =>
@@ -649,22 +619,19 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
   azureContext: AzureContext,
   buildLink: string | undefined,
   authenticatedIdentity: IdentityId,
+  pullRequestRange: GitRange,
 ) {
   const azureClient = yield* AzureDevOpsClient
   const openCodeRunner = yield* OpenCodeRunner
 
   yield* logInfo(`Resolved review configuration for ${config.model}.`)
-  yield* logInfo("Loading pull request metadata, git diff, source commit, and existing threads.")
+  yield* logInfo("Loading pull request metadata, source commit, and existing threads.")
 
-  const [metadata, fullPullRequestDiff, reviewedSourceCommit, existingThreads] = yield* Effect.all(
+  const [metadata, reviewedSourceCommit, existingThreads] = yield* Effect.all(
     [
       azureClient.getPullRequestMetadata({
         context: azureContext,
         token: config.systemAccessToken,
-      }),
-      resolvePullRequestDiff({
-        workspace: config.workspace,
-        targetBranch: config.targetBranch,
       }),
       resolveReviewedSourceCommit({
         workspace: config.workspace,
@@ -678,22 +645,18 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
     { concurrency: "unbounded" },
   )
 
-  yield* logInfo(
-    `Loaded review inputs for ${fullPullRequestDiff.changedFiles.length + fullPullRequestDiff.deletedFiles.length} changed file(s).`,
-  )
-
   const managedThreads = decodeManagedThreads(existingThreads, authenticatedIdentity)
   const previousSummaryState = managedThreads.summary?.reviewState
 
   const scope = yield* resolveReviewScope({
     config,
-    fullPullRequestDiff,
+    pullRequestRange,
     reviewedSourceCommit,
     previousSummaryState,
   })
 
   // The skipped scope carries its prior state, so later review history needs no mode assertion.
-  const { reviewMode, scopedDiff, previousReviewedCommit } = scope
+  const { reviewMode } = scope
 
   if (reviewMode === "skipped") {
     const previousSummaryState = scope.previousSummaryState
@@ -707,8 +670,6 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
       inlineFindings: [],
       resolvedManagedFindingIds: [],
       reviewMode,
-      scopedChangedLinesByFile: scopedDiff.changedLinesByFile,
-      scopedDeletedLinesByFile: scopedDiff.deletedLinesByFile,
     })
 
     yield* logInfo("Skipped review because no new commits were added since the last managed review.")
@@ -717,17 +678,7 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
       metadata,
       connectedWorkItems: [],
       existingThreads,
-      fullPullRequestDiff,
-      scopedDiff,
-      reviewContext: buildReviewContext({
-        metadata,
-        reviewMode,
-        previousReviewedCommit,
-        pullRequestBaseRef: fullPullRequestDiff.baseRef,
-        gitDiff: scopedDiff,
-        existingThreads,
-        managedThreads,
-      }),
+      scope: { reviewMode },
       summaryFallbackUsed: false,
       summarySubjects: [],
       summaryState: previousSummaryState,
@@ -735,7 +686,6 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
       inlineFindings: [],
       resolvedManagedFindingIds: [],
       actions,
-      reviewMode,
       output: {
         findingsCount: previousSummaryState.findingsCount,
         inlineFindingsCount: previousSummaryState.inlineFindingsCount,
@@ -747,6 +697,18 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
         skipped: true,
       },
     } satisfies PlannedReviewWorkflow
+  }
+
+  const scopedDiff = yield* resolveDiffRange({ workspace: config.workspace, ...scope.range })
+  yield* logInfo("Loaded scoped Git diff.", {
+    reviewMode,
+    files: scopedDiff.changedFiles.length + scopedDiff.deletedFiles.length,
+  })
+
+  const reconciliationScope = {
+    reviewMode,
+    scopedChangedLinesByFile: scopedDiff.changedLinesByFile,
+    scopedDeletedLinesByFile: scopedDiff.deletedLinesByFile,
   }
 
   const connectedWorkItems = yield* azureClient
@@ -781,8 +743,8 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
   const reviewContext = buildReviewContext({
     metadata,
     reviewMode,
-    previousReviewedCommit,
-    pullRequestBaseRef: fullPullRequestDiff.baseRef,
+    previousReviewedCommit: previousSummaryState?.reviewedCommit,
+    pullRequestBaseRef: pullRequestRange.baseRef,
     gitDiff: scopedDiff,
     existingThreads,
     managedThreads,
@@ -858,7 +820,7 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
 
   const summaryState = buildManagedReviewState({
     reviewedCommit: reviewedSourceCommit,
-    pullRequestBaseRef: fullPullRequestDiff.baseRef,
+    pullRequestBaseRef: pullRequestRange.baseRef,
     reviewResult: outstandingReviewResult,
     reviewHistory,
   })
@@ -881,9 +843,7 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
     summaryVerdict: summaryState.verdict,
     inlineFindings: reviewResult.inlineFindings,
     resolvedManagedFindingIds: reviewResult.resolvedManagedFindingIds,
-    reviewMode,
-    scopedChangedLinesByFile: scopedDiff.changedLinesByFile,
-    scopedDeletedLinesByFile: scopedDiff.deletedLinesByFile,
+    ...reconciliationScope,
   })
 
   yield* logInfo(`Prepared ${actions.length} review action(s).`)
@@ -892,9 +852,7 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
     metadata,
     connectedWorkItems: connectedWorkItems ?? [],
     existingThreads,
-    fullPullRequestDiff,
-    scopedDiff,
-    reviewContext,
+    scope: reconciliationScope,
     prompt,
     openCodeResult,
     reviewResult: outstandingReviewResult,
@@ -906,7 +864,6 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
     inlineFindings: reviewResult.inlineFindings,
     resolvedManagedFindingIds: reviewResult.resolvedManagedFindingIds,
     actions,
-    reviewMode,
     output: {
       findingsCount: summaryState.findingsCount,
       inlineFindingsCount: summaryState.inlineFindingsCount,
@@ -922,11 +879,11 @@ const planAuthenticatedReview = Effect.fn("ReviewWorkflow.planAuthenticated")(fu
   return plan
 }, Effect.withLogSpan("open-azdo.review"))
 
-/** Plans a review or capture after resolving the access token's marker authority exactly once. */
+/** Plan the sandbox review against the same immutable commits used for its captured patch. */
 export const planReviewWorkflow = Effect.fn("ReviewWorkflow.plan")(function* (
   config: ReviewWorkflowConfig,
   azureContext: AzureContext,
-  buildLink: string | undefined,
+  pullRequestRange: GitRange,
 ) {
   const azureClient = yield* AzureDevOpsClient
 
@@ -935,7 +892,7 @@ export const planReviewWorkflow = Effect.fn("ReviewWorkflow.plan")(function* (
     token: config.systemAccessToken,
   })
 
-  return yield* planAuthenticatedReview(config, azureContext, buildLink, authenticatedIdentity)
+  return yield* planAuthenticatedReview(config, azureContext, undefined, authenticatedIdentity, pullRequestRange)
 })
 
 /** Publishes finding mutations before committing the summary checkpoint; any failure remains retryable. */
@@ -951,7 +908,18 @@ export const runReviewWorkflow = Effect.fn("ReviewWorkflow.run")(function* (conf
 
   const exit = yield* Effect.exit(
     Effect.gen(function* () {
-      const planned = yield* planAuthenticatedReview(config, azureContext, buildLink, authenticatedIdentity)
+      const pullRequestRange = yield* resolvePullRequestRange({
+        workspace: config.workspace,
+        targetBranch: config.targetBranch,
+      })
+
+      const planned = yield* planAuthenticatedReview(
+        config,
+        azureContext,
+        buildLink,
+        authenticatedIdentity,
+        pullRequestRange,
+      )
 
       const published = yield* publishReview({
         context: azureContext,
@@ -962,9 +930,7 @@ export const runReviewWorkflow = Effect.fn("ReviewWorkflow.run")(function* (conf
         summaryVerdict: planned.summaryState.verdict,
         inlineFindings: planned.inlineFindings,
         resolvedManagedFindingIds: planned.resolvedManagedFindingIds,
-        reviewMode: planned.reviewMode,
-        scopedChangedLinesByFile: planned.scopedDiff.changedLinesByFile,
-        scopedDeletedLinesByFile: planned.scopedDiff.deletedLinesByFile,
+        ...planned.scope,
       })
 
       return { ...planned.output, buildSummary: published.summaryContent, actionCount: published.actions.length }

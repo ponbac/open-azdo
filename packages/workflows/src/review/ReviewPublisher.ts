@@ -4,12 +4,11 @@ import type { AzureContext } from "@open-azdo/azdo/context"
 import { AzureDevOpsClient, type CreateThreadContext, type WritableThreadStatus } from "@open-azdo/azdo/client"
 import type { CommentId, ExistingThread, IdentityId, ThreadId } from "@open-azdo/azdo/schemas"
 
-import type { ReviewMode } from "./ReviewContext"
-import type { ThreadAction, ManagedThreads } from "./ThreadReconciliation"
+import type { ThreadAction, ManagedThreads, ReconciliationScope } from "./ThreadReconciliation"
 import { buildFailureSummaryComment, decodeManagedThreads, reconcileThreads } from "./ThreadReconciliation"
 import type { NormalizedReviewResult, ReviewFinding } from "./ReviewOutput"
 
-export type PublishReviewInput = {
+export type PublishReviewInput = ReconciliationScope & {
   readonly context: AzureContext
   readonly token: Redacted.Redacted<string>
   readonly dryRun: boolean
@@ -18,9 +17,6 @@ export type PublishReviewInput = {
   readonly summaryVerdict: NormalizedReviewResult["verdict"]
   readonly inlineFindings: ReadonlyArray<ReviewFinding>
   readonly resolvedManagedFindingIds: ReadonlyArray<ThreadId>
-  readonly reviewMode: ReviewMode
-  readonly scopedChangedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
-  readonly scopedDeletedLinesByFile: ReadonlyMap<string, ReadonlySet<number>>
 }
 
 export type PublishFailureSummaryInput = {
@@ -136,9 +132,7 @@ export const publishReview = Effect.fn("ReviewPublisher.publishReview")(function
   summaryVerdict,
   inlineFindings,
   resolvedManagedFindingIds,
-  reviewMode,
-  scopedChangedLinesByFile,
-  scopedDeletedLinesByFile,
+  ...scope
 }: PublishReviewInput) {
   const client = yield* AzureDevOpsClient
   const existingThreads = yield* client.listThreads({ context, token })
@@ -149,9 +143,7 @@ export const publishReview = Effect.fn("ReviewPublisher.publishReview")(function
     summaryVerdict,
     inlineFindings,
     resolvedManagedFindingIds,
-    reviewMode,
-    scopedChangedLinesByFile,
-    scopedDeletedLinesByFile,
+    ...scope,
   })
 
   if (!dryRun) {

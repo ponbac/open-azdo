@@ -47,6 +47,10 @@ const makeGitExec = Effect.gen(function* () {
       commandInput = { ...commandInput, maxOutputBytes: input.maxOutputBytes }
     }
 
+    if (input.onStdout) {
+      commandInput = { ...commandInput, onStdout: input.onStdout }
+    }
+
     const result = yield* runner
       .execute(commandInput)
       .pipe(

@@ -172,7 +172,10 @@ export const withTempRepo = <T extends { readonly repoDir: string }>(create: () 
     Effect.promise(() => rm(repo.repoDir, { recursive: true, force: true })),
   )
 
-export const createFixtureRepo = async (featureContent = "export const value = 2\nexport const next = 3\n") => {
+export const createFixtureRepo = async (
+  featureContent = "export const value = 2\nexport const next = 3\n",
+  priorFeatureContent?: string,
+) => {
   const repoDir = await createTempDir("open-azdo-repo-")
   runGit(repoDir, ["init", "-b", "main"])
   runGit(repoDir, ["config", "user.name", "Open AZDO"])
@@ -184,12 +187,21 @@ export const createFixtureRepo = async (featureContent = "export const value = 2
   const mainSha = runGit(repoDir, ["rev-parse", "HEAD"]).trim()
   runGit(repoDir, ["update-ref", "refs/remotes/origin/main", mainSha])
   runGit(repoDir, ["checkout", "-b", "feature"])
+
+  if (priorFeatureContent) {
+    await writeFile(join(repoDir, "src/other.ts"), priorFeatureContent, "utf8")
+    runGit(repoDir, ["add", "src/other.ts"])
+    runGit(repoDir, ["commit", "-m", "previously reviewed change"])
+  }
+
+  const reviewedSha = runGit(repoDir, ["rev-parse", "HEAD"]).trim()
   await writeFile(join(repoDir, "src/example.ts"), featureContent, "utf8")
   runGit(repoDir, ["commit", "-am", "feature"])
   const featureSha = runGit(repoDir, ["rev-parse", "HEAD"]).trim()
 
   return {
     featureSha,
+    reviewedSha,
     mainSha,
     repoDir,
   }

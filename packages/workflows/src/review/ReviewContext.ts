@@ -1,10 +1,4 @@
-import {
-  compressChangedLines,
-  extractHunkHeaders,
-  splitDiffByFile,
-  type LineRange,
-  type PullRequestDiff,
-} from "@open-azdo/core/git"
+import type { PullRequestDiff } from "@open-azdo/core/git"
 import type { ExistingThread, ThreadId } from "@open-azdo/azdo/schemas"
 import type { PullRequestWorkItem, PullRequestWorkItemRef } from "@open-azdo/azdo/client"
 import {
@@ -18,8 +12,6 @@ const MAX_WORK_ITEM_CONTEXT_CHARS = 24_000
 const MAX_RELATED_ITEMS = 4
 const MAX_THREAD_CONTEXT_CHARS = 24_000
 const MAX_MANAGED_FINDING_CONTEXT_CHARS = 12_000
-const MAX_FILE_DIFF_DETAILS = 100
-const MAX_DIFF_MANIFEST_CHARS = 250_000
 const SYSTEM_THREAD_AUTHORS = new Set(["Azure Pipelines Test Service", "Microsoft.VisualStudio.Services.TFS"])
 const SYSTEM_THREAD_PREFIXES = ["Policy status has been updated", "The reference refs/"]
 const SYSTEM_THREAD_SNIPPETS = ["set auto-complete", "published the pull request"]
@@ -120,11 +112,8 @@ export type ReviewContext = {
   readonly changedFiles: Array<{
     readonly path: string
     readonly renamedFrom?: string
-    readonly changedLineRanges?: LineRange[]
-    readonly hunkHeaders?: string[]
   }>
   readonly deletedFiles: ReadonlyArray<string>
-  readonly diffMetadataTruncated?: boolean
   readonly pullRequestThreads?: {
     readonly omittedCount: number
     readonly items: ReadonlyArray<PromptThread>
@@ -595,45 +584,6 @@ const selectManagedFindingCandidatesForPrompt = (managedThreads: ManagedThreads,
   return managedFindingCandidates.length > 0 ? { items: managedFindingCandidates } : undefined
 }
 
-/** Keeps every Git path visible while treating hunk/range summaries as optional navigation aids. */
-const buildDiffManifest = (gitDiff: PullRequestDiff): Pick<ReviewContext, "changedFiles" | "diffMetadataTruncated"> => {
-  const patches = new Map(splitDiffByFile(gitDiff.diffText).map((file) => [file.path, file.patch]))
-  let diffMetadataTruncated = false
-
-  const fileIdentities = gitDiff.changedFiles.map((path) => {
-    const renamedFrom = gitDiff.renamedFromByFile.get(path)
-
-    return renamedFrom === undefined ? { path } : { path, renamedFrom }
-  })
-
-  const changedFiles = fileIdentities.map((file) => {
-    const path = file.path
-    const lineRanges = compressChangedLines(gitDiff.changedLinesByFile.get(path) ?? new Set<number>())
-    const hunkHeaders = extractHunkHeaders(patches.get(path) ?? "")
-
-    if (lineRanges.length > MAX_FILE_DIFF_DETAILS || hunkHeaders.length > MAX_FILE_DIFF_DETAILS) {
-      diffMetadataTruncated = true
-    }
-
-    return {
-      ...file,
-      changedLineRanges: lineRanges.slice(0, MAX_FILE_DIFF_DETAILS),
-      hunkHeaders: hunkHeaders.slice(0, MAX_FILE_DIFF_DETAILS),
-    }
-  })
-
-  if (JSON.stringify({ changedFiles, deletedFiles: gitDiff.deletedFiles }).length > MAX_DIFF_MANIFEST_CHARS) {
-    // A wide diff can exceed the detail budget even with one hunk per file. Paths are never capped;
-    // they may exceed this target on their own, and Git remains the complete source of patch detail.
-    return {
-      changedFiles: fileIdentities,
-      diffMetadataTruncated: true,
-    }
-  }
-
-  return { changedFiles, diffMetadataTruncated }
-}
-
 /**
  * Selects the prompt-safe thread context shown to the reviewer model.
  * The filter keeps user discussion, allows mixed managed threads with human replies,
@@ -761,7 +711,11 @@ export const buildReviewContext = ({
     pullRequestBaseRef,
     baseRef: gitDiff.baseRef,
     headRef: gitDiff.headRef,
-    ...buildDiffManifest(gitDiff),
+    changedFiles: gitDiff.changedFiles.map((path) => {
+      const renamedFrom = gitDiff.renamedFromByFile.get(path)
+
+      return renamedFrom === undefined ? { path } : { path, renamedFrom }
+    }),
     deletedFiles: gitDiff.deletedFiles,
   }
 

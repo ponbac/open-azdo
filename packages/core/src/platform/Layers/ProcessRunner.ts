@@ -50,7 +50,7 @@ const commandResultLogFields = (
 ) => ({
   ...commandLogFields(input, timeout, maxOutputBytes),
   exitCode: result.exitCode,
-  stdoutBytes: result.stdout.length,
+  stdoutBytes: input.onStdout ? undefined : result.stdout.length,
   stderrBytes: result.stderr.length,
 })
 
@@ -77,7 +77,7 @@ const toCommandExecutionError = (
   return cause !== undefined ? new CommandExecutionError({ ...base, cause }) : new CommandExecutionError(base)
 }
 
-/** Collects one process pipe up to its byte budget, reporting overflows through the typed failure channel. */
+/** Streams opted-in stdout directly to its consumer. All collected output, including stderr, remains bounded. */
 const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
   input: ExecuteCommandInput,
   stream: Stream.Stream<Uint8Array, PlatformError>,
@@ -85,23 +85,30 @@ const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
   maxOutputBytes: number,
 ) {
   const decoder = new TextDecoder()
+  const consume = streamName === "stdout" ? input.onStdout : undefined
   let bytes = 0
   let text = ""
+
+  const write =
+    consume ??
+    ((chunk: string) => {
+      text += chunk
+    })
 
   yield* Stream.runForEach(stream, (chunk) =>
     Effect.gen(function* () {
       bytes += chunk.byteLength
 
-      if (bytes > maxOutputBytes) {
+      if (!consume && bytes > maxOutputBytes) {
         return yield* toCommandExecutionError(
           input,
-          `${input.operation} ${streamName} exceeded output limit.`,
+          `${input.operation} ${streamName} exceeded ${maxOutputBytes} bytes.`,
           `${commandLabel(input)} ${streamName} exceeded ${maxOutputBytes} bytes.`,
           streamName === "stderr" ? text : "",
         )
       }
 
-      text += decoder.decode(chunk, { stream: true })
+      write(decoder.decode(chunk, { stream: true }))
     }),
   ).pipe(
     Effect.mapError((error) =>
@@ -118,7 +125,7 @@ const collectOutput = Effect.fn("ProcessRunner.collectOutput")(function* (
     ),
   )
 
-  text += decoder.decode()
+  write(decoder.decode())
 
   return text
 })
