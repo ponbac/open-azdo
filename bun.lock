@@ -20,7 +20,7 @@
     },
     "apps/open-azdo": {
       "name": "open-azdo",
-      "version": "0.3.9",
+      "version": "0.4.0",
       "bin": {
         "open-azdo": "./dist/open-azdo.js",
       },

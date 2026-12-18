@@ -22,9 +22,9 @@ describe("review output", () => {
             unmappedNotes: [],
           },
           new Map([
-            ["back\\slash.ts", new Set([2])],
-            ["back/slash.ts", new Set([3])],
-            ["ordinary/file.ts", new Set([4])],
+            ["back\\slash.ts", [{ start: 2, end: 2 }]],
+            ["back/slash.ts", [{ start: 3, end: 3 }]],
+            ["ordinary/file.ts", [{ start: 4, end: 4 }]],
           ]),
         )
 
@@ -52,7 +52,7 @@ describe("review output", () => {
           resolvedManagedFindingIds: [],
           unmappedNotes: [],
         },
-        new Map([["src/example.ts", new Set([2])]]),
+        new Map([["src/example.ts", [{ start: 2, end: 2 }]]]),
       ).pipe(Effect.flip)
 
       expect(failure._tag).toBe("@open-azdo/workflows/ReviewOutputValidationError")
@@ -77,7 +77,7 @@ describe("review output", () => {
           resolvedManagedFindingIds: [],
           unmappedNotes: [],
         },
-        new Map([["src/example.ts", new Set([2])]]),
+        new Map([["src/example.ts", [{ start: 2, end: 2 }]]]),
       )
 
       expect(result.inlineFindings).toHaveLength(0)
@@ -103,7 +103,7 @@ describe("review output", () => {
           resolvedManagedFindingIds: [],
           unmappedNotes: [],
         },
-        new Map([["src/example.ts", new Set([10])]]),
+        new Map([["src/example.ts", [{ start: 10, end: 10 }]]]),
       )
 
       expect(result.inlineFindings).toHaveLength(0)
@@ -166,7 +166,7 @@ describe("review output", () => {
           resolvedManagedFindingIds: [99, 7, 8, 8],
           unmappedNotes: [],
         },
-        new Map([["src/example.ts", new Set([2, 3, 4])]]),
+        new Map([["src/example.ts", [{ start: 2, end: 4 }]]]),
         new Set([ThreadId.make(7), ThreadId.make(8)]),
       )
 

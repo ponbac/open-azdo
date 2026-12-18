@@ -13,7 +13,7 @@ variables:
   BunLinuxX64Sha256: bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
   OpenCodeVersion: 2.2.3
   OpenCodeLinuxX64Sha256: ef3aeeaf5522b10d69a3da7bbd6e6d8d259f845833d96b8310767d3407b18a35
-  OpenAzdoVersion: 0.3.9
+  OpenAzdoVersion: 0.4.0
 
 steps:
   - checkout: self

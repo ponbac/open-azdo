@@ -12,6 +12,8 @@ export type ExecuteGitInput = {
   readonly allowNonZeroExit?: boolean
   readonly timeout?: Duration
   readonly maxOutputBytes?: number
+  /** Consume decoded stdout as it arrives instead of collecting it into the bounded result. */
+  readonly onStdout?: (chunk: string) => void
 }
 
 export type ExecuteGitResult = {

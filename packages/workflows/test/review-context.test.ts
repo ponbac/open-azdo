@@ -3,7 +3,6 @@ import { describe, expect, test } from "vitest"
 import { CommentId, ThreadId, WorkItemId, type ExistingThread } from "@open-azdo/azdo/schemas"
 import { type PullRequestDiff } from "@open-azdo/core/git"
 import { buildReviewContext } from "../src/review/ReviewContext"
-import { normalizeReviewResult } from "../src/review/ReviewOutput"
 
 import { decodeManagedThreads } from "../src/review/ThreadReconciliation"
 import { BOT_ID, makeManagedFindingThread, makeManagedSummaryThread, makeReviewFinding } from "./helpers"
@@ -35,30 +34,20 @@ const makeThread = (overrides: Partial<ExistingThread> = {}): ExistingThread => 
 })
 
 describe("review context", () => {
-  test("builds a compact manifest with refs, line ranges, and hunk headers", () => {
-    const diffText = [
-      "diff --git a/src/example.ts b/src/example.ts",
-      "--- a/src/example.ts",
-      "+++ b/src/example.ts",
-      "@@ -1,3 +1,5 @@",
-      " export const value = 1",
-      "+export const next = 2",
-      "+export const another = 3",
-      "diff --git a/src/other.ts b/src/other.ts",
-      "--- a/src/other.ts",
-      "+++ b/src/other.ts",
-      "@@ -10,1 +10,2 @@ export function run() {",
-      "+  return true",
-    ].join("\n")
-
+  test("keeps every path, deletion and rename without embedding line details", () => {
     const gitDiff: PullRequestDiff = {
       baseRef: "abc123",
       headRef: "HEAD",
-      diffText,
       changedFiles: ["src/example.ts", "src/other.ts", "image.bin", "src/new-name.ts", "empty.txt"],
       changedLinesByFile: new Map([
-        ["src/example.ts", new Set([2, 3, 8, 9])],
-        ["src/other.ts", new Set([10])],
+        [
+          "src/example.ts",
+          [
+            { start: 2, end: 3 },
+            { start: 8, end: 9 },
+          ],
+        ],
+        ["src/other.ts", [{ start: 10, end: 10 }]],
       ]),
       deletedFiles: ["src/removed.ts", "empty-old.txt"],
       renamedFromByFile: new Map([["src/new-name.ts", "src/old-name.ts"]]),
@@ -80,97 +69,13 @@ describe("review context", () => {
     expect(context.baseRef).toBe("abc123")
     expect(context.headRef).toBe("HEAD")
     expect(context.changedFiles).toEqual([
-      {
-        path: "src/example.ts",
-        changedLineRanges: [
-          { start: 2, end: 3 },
-          { start: 8, end: 9 },
-        ],
-        hunkHeaders: ["@@ -1,3 +1,5 @@"],
-      },
-      {
-        path: "src/other.ts",
-        changedLineRanges: [{ start: 10, end: 10 }],
-        hunkHeaders: ["@@ -10,1 +10,2 @@ export function run() {"],
-      },
-      { path: "image.bin", changedLineRanges: [], hunkHeaders: [] },
-      { path: "src/new-name.ts", renamedFrom: "src/old-name.ts", changedLineRanges: [], hunkHeaders: [] },
-      { path: "empty.txt", changedLineRanges: [], hunkHeaders: [] },
+      { path: "src/example.ts" },
+      { path: "src/other.ts" },
+      { path: "image.bin" },
+      { path: "src/new-name.ts", renamedFrom: "src/old-name.ts" },
+      { path: "empty.txt" },
     ])
     expect(context.deletedFiles).toEqual(["src/removed.ts", "empty-old.txt"])
-  })
-
-  test("clips per-file manifest detail without changing the authoritative line map", () => {
-    const lines = Array.from({ length: 500 }, (_, index) => index * 10 + 1)
-    const changedLines = new Set(lines)
-    const changedLinesByFile = new Map([["src/scattered.ts", changedLines]])
-
-    const context = buildContext({
-      metadata: { title: "Scattered changes", description: "One file with many hunks" },
-      reviewMode: "full",
-      pullRequestBaseRef: "base",
-      gitDiff: {
-        baseRef: "base",
-        headRef: "HEAD",
-        changedFiles: ["src/scattered.ts"],
-        deletedFiles: [],
-        renamedFromByFile: new Map(),
-        changedLinesByFile,
-        deletedLinesByFile: new Map(),
-        diffText: [
-          "diff --git a/src/scattered.ts b/src/scattered.ts",
-          "--- a/src/scattered.ts",
-          "+++ b/src/scattered.ts",
-          ...lines.map((line) => `@@ -${line} +${line} @@\n-old\n+new`),
-        ].join("\n"),
-      },
-    })
-
-    expect(context.changedFiles[0]?.changedLineRanges).toHaveLength(100)
-    expect(context.changedFiles[0]?.hunkHeaders).toHaveLength(100)
-    expect(context.diffMetadataTruncated).toBe(true)
-
-    const finding = makeReviewFinding({ filePath: "src/scattered.ts", line: 4_991 })
-
-    const normalized = normalizeReviewResult(
-      { verdict: "concerns", findings: [finding], resolvedManagedFindingIds: [], unmappedNotes: [] },
-      changedLinesByFile,
-    )
-
-    expect(normalized.inlineFindings).toEqual([finding])
-    expect(normalized.summaryOnlyFindings).toEqual([])
-  })
-
-  test.each([0, 80])("keeps every path when a wide manifest drops optional detail (path padding %i)", (padding) => {
-    const paths = Array.from({ length: 5_000 }, (_, index) => `src/${"x".repeat(padding)}file-${index}.ts`)
-
-    const context = buildContext({
-      metadata: { title: "Wide changes", description: "Many one-hunk files" },
-      reviewMode: "full",
-      pullRequestBaseRef: "base",
-      gitDiff: {
-        baseRef: "base",
-        headRef: "HEAD",
-        changedFiles: paths,
-        deletedFiles: [],
-        renamedFromByFile: new Map([[paths[0] ?? "", "src/old-name.ts"]]),
-        changedLinesByFile: new Map(paths.map((path) => [path, new Set([1])])),
-        deletedLinesByFile: new Map(),
-        diffText: paths
-          .map((path) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new`)
-          .join("\n"),
-      },
-    })
-
-    expect(context.changedFiles.map((file) => file.path)).toEqual(paths)
-    expect(context.changedFiles[0]?.renamedFrom).toBe("src/old-name.ts")
-    expect(
-      context.changedFiles.every((file) => file.changedLineRanges === undefined && file.hunkHeaders === undefined),
-    ).toBe(true)
-    expect(context.diffMetadataTruncated).toBe(true)
-
-    if (padding === 0) expect(JSON.stringify(context.changedFiles).length).toBeLessThan(250_000)
-    else expect(JSON.stringify(context.changedFiles).length).toBeGreaterThan(250_000)
   })
 
   test("includes follow-up review metadata when present", () => {
@@ -185,15 +90,8 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "prev123",
         headRef: "next456",
-        diffText: [
-          "diff --git a/src/example.ts b/src/example.ts",
-          "--- a/src/example.ts",
-          "+++ b/src/example.ts",
-          "@@ -1,1 +1,2 @@",
-          "+export const next = 2",
-        ].join("\n"),
         changedFiles: ["src/example.ts"],
-        changedLinesByFile: new Map([["src/example.ts", new Set([1])]]),
+        changedLinesByFile: new Map([["src/example.ts", [{ start: 1, end: 1 }]]]),
         deletedFiles: [],
         renamedFromByFile: new Map(),
         deletedLinesByFile: new Map(),
@@ -205,43 +103,6 @@ describe("review context", () => {
     expect(context.pullRequestBaseRef).toBe("pr-base")
     expect(context.baseRef).toBe("prev123")
     expect(context.headRef).toBe("next456")
-  })
-
-  test("does not embed full patches or file contents in the manifest", () => {
-    const largeLine = `+${"x".repeat(200)}`
-
-    const diffText = [
-      "diff --git a/src/huge.ts b/src/huge.ts",
-      "--- a/src/huge.ts",
-      "+++ b/src/huge.ts",
-      "@@ -1,1 +1,200 @@",
-      ...Array.from({ length: 200 }, () => largeLine),
-    ].join("\n")
-
-    const context = buildContext({
-      metadata: {
-        title: "Large PR",
-        description: "Touches one big file",
-      },
-      reviewMode: "full",
-      pullRequestBaseRef: "base",
-      gitDiff: {
-        baseRef: "base",
-        headRef: "HEAD",
-        diffText,
-        changedFiles: ["src/huge.ts"],
-        changedLinesByFile: new Map([["src/huge.ts", new Set(Array.from({ length: 200 }, (_, index) => index + 1))]]),
-        deletedFiles: [],
-        renamedFromByFile: new Map(),
-        deletedLinesByFile: new Map(),
-      },
-    })
-
-    const serialized = JSON.stringify(context)
-
-    expect(serialized).not.toContain(largeLine)
-    expect(serialized).not.toContain("--- a/src/huge.ts")
-    expect(serialized).not.toContain("+++ b/src/huge.ts")
   })
 
   test("keeps connected work item text intact when it fits within the generous budget", () => {
@@ -256,7 +117,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],
@@ -329,7 +189,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],
@@ -376,7 +235,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],
@@ -447,7 +305,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],
@@ -499,7 +356,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],
@@ -525,9 +381,8 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: ["src/example.ts"],
-        changedLinesByFile: new Map([["src/example.ts", new Set([2])]]),
+        changedLinesByFile: new Map([["src/example.ts", [{ start: 2, end: 2 }]]]),
         deletedFiles: [],
         renamedFromByFile: new Map(),
         deletedLinesByFile: new Map(),
@@ -628,9 +483,8 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: ["src/legacy.ts"],
-        changedLinesByFile: new Map([["src/legacy.ts", new Set([9])]]),
+        changedLinesByFile: new Map([["src/legacy.ts", [{ start: 9, end: 9 }]]]),
         deletedFiles: [],
         renamedFromByFile: new Map(),
         deletedLinesByFile: new Map(),
@@ -690,9 +544,8 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "prev",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: ["src/example.ts"],
-        changedLinesByFile: new Map([["src/example.ts", new Set([5])]]),
+        changedLinesByFile: new Map([["src/example.ts", [{ start: 5, end: 5 }]]]),
         deletedFiles: [],
         renamedFromByFile: new Map(),
         deletedLinesByFile: new Map(),
@@ -789,7 +642,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],
@@ -842,7 +694,6 @@ describe("review context", () => {
       gitDiff: {
         baseRef: "base",
         headRef: "HEAD",
-        diffText: "",
         changedFiles: [],
         changedLinesByFile: new Map(),
         deletedFiles: [],

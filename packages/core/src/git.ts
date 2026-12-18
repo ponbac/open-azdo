@@ -1,24 +1,21 @@
+export { touchesLines, type LineRange, type LineRangesByFile } from "./git/PatchParser"
+
 export { GitExec, type ExecuteGitInput, type ExecuteGitResult } from "./git/Services/GitExec"
 
 export {
   buildTargetRefCandidates,
-  compressChangedLines,
-  extractChangedLinesByFile,
-  extractHunkHeaders,
+  captureDiff,
   hasTargetMergeCommitInRange,
   isAncestor,
   resolveDiffRange,
-  resolvePullRequestDiff,
+  resolvePullRequestRange,
   resolveReviewedSourceCommit,
   resolveTargetRef,
-  splitDiffByFile,
-  type DiffFile,
   type HasTargetMergeCommitInRangeInput,
   type IsAncestorInput,
-  type LineRange,
   type PullRequestDiff,
   type ResolveDiffRangeInput,
-  type ResolvePullRequestDiffInput,
+  type ResolvePullRequestRangeInput,
   type ResolveReviewedSourceCommitInput,
 } from "./git/PullRequestDiff"
 

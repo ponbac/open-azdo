@@ -1,6 +1,7 @@
 import { Effect, Schema } from "effect"
 
 import { ThreadId } from "@open-azdo/azdo/schemas"
+import { touchesLines, type LineRangesByFile } from "@open-azdo/core/git"
 import { resolveRepositoryPath } from "@open-azdo/core/paths"
 
 import { ReviewOutputValidationError } from "../errors"
@@ -118,7 +119,7 @@ export type NormalizedReviewResult = ReviewResult & {
 /** Validates model JSON against the review contract, then limits reconciliation to known candidates. */
 export const decodeReviewResult = (
   payload: Schema.Json,
-  changedLinesByFile: Map<string, Set<number>>,
+  changedLinesByFile: LineRangesByFile,
   managedFindingCandidateIds: ReadonlySet<ThreadId> = new Set<ThreadId>(),
 ) =>
   Schema.decodeUnknownEffect(ReviewResultSchema)(payload).pipe(
@@ -190,7 +191,7 @@ const normalizeManagedFindingReconciliation = (
 /** Resolves Git paths and chooses placement by changed lines and confidence without discarding evidence. */
 export const normalizeReviewResult = (
   reviewResult: ReviewResult,
-  changedLinesByFile: Map<string, Set<number>>,
+  changedLinesByFile: LineRangesByFile,
   managedFindingCandidateIds: ReadonlySet<ThreadId> = new Set<ThreadId>(),
 ): NormalizedReviewResult => {
   const normalizedReviewResult = normalizeManagedFindingReconciliation(reviewResult, managedFindingCandidateIds)
@@ -205,7 +206,7 @@ export const normalizeReviewResult = (
 
   for (const finding of findings) {
     const changedLines = changedLinesByFile.get(finding.filePath)
-    const isChangedLine = changedLines?.has(finding.line) ?? false
+    const isChangedLine = touchesLines(changedLines, finding.line)
 
     if (!isChangedLine || finding.confidence === "low") {
       summaryOnlyFindings.push(finding)

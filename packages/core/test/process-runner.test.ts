@@ -24,6 +24,7 @@ describe("process runner", () => {
 
       const failure = yield* execute(3).pipe(Effect.flip)
       expect(failure._tag).toBe("@open-azdo/core/CommandExecutionError")
+      expect(failure.message).toContain(`${stream} exceeded 3 bytes`)
       expect(failure.detail).toContain(`${stream} exceeded 3 bytes`)
     }).pipe(Effect.provide(ProcessRunnerLive.pipe(Layer.provide(BunServices.layer))), withSilentLogs),
   )

@@ -40,7 +40,6 @@ export const buildReviewPrompt = (
       "Always compare the supplied baseRef and headRef; an unqualified working-tree diff does not represent this review scope.",
       "Trace callers, implementations, tests, configuration and downstream consumers anywhere needed. Report only problems caused or exposed by the scoped changes.",
       "For deletedFiles and renamedFrom paths, check surviving references, imports and consumers of the removed or renamed API.",
-      "When diffMetadataTruncated is true, hunk and changed-line summaries are incomplete or omitted. Inspect the full Git patches; an omitted range does not mean its lines are unchanged.",
       "Use connected work items as supplemental product context only. Acceptance criteria, repro steps, and comments can explain intent, but they are not standalone evidence for a finding.",
       "Use pull-request thread comments as supplemental product and review context only. They can reveal intent, follow-up, or clarifications, but they are not standalone evidence for a finding.",
       "When earlier open-azdo threads contain human replies, treat those replies as potentially relevant follow-up on the earlier concern, but do not treat prior bot output or thread text alone as authoritative without repository confirmation.",

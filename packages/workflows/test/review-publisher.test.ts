@@ -27,8 +27,8 @@ import {
 
 const context = makeAzureContext()
 const token = systemToken
-const scopedChangedLinesByFile = new Map([["src/example.ts", new Set([2, 3])]])
-const scopedDeletedLinesByFile = new Map<string, Set<number>>()
+const scopedChangedLinesByFile = new Map([["src/example.ts", [{ start: 2, end: 3 }]]])
+const scopedDeletedLinesByFile = new Map()
 const summaryContent = buildSummaryComment(makeSummarySnapshot())
 
 describe("review publisher", () => {
@@ -48,7 +48,7 @@ describe("review publisher", () => {
         inlineFindings: [finding],
         resolvedManagedFindingIds: [],
         reviewMode: "full",
-        scopedChangedLinesByFile: new Map([[finding.filePath, new Set([finding.line])]]),
+        scopedChangedLinesByFile: new Map([[finding.filePath, [{ start: finding.line, end: finding.line }]]]),
         scopedDeletedLinesByFile,
       }).pipe(
         Effect.provideService(

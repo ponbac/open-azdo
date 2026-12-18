@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"
 import * as ConfigProvider from "effect/ConfigProvider"
 import { FetchHttpClient } from "effect/http"
 
+import { GitExec, type ExecuteGitInput } from "@open-azdo/core/git"
 import { executeReview } from "../src/Cli"
 import {
   createFixtureRepo,
@@ -382,6 +383,7 @@ const runReview = (
   fetchMock: FetchLike,
   opencode: ReviewScripts,
   onPrompt?: (prompt: string, pass: "review" | "summary") => void,
+  diffCommands?: ExecuteGitInput[],
 ) => {
   const cliInput = makeReviewCliInput({
     model: Option.some("openai/gpt-5.4"),
@@ -417,6 +419,15 @@ const runReview = (
   })
 
   const effect = executeReview.pipe(
+    Effect.updateService(GitExec, (git) =>
+      GitExec.of({
+        execute(input) {
+          if (input.args.includes("diff")) diffCommands?.push(input)
+
+          return git.execute(input)
+        },
+      }),
+    ),
     Effect.provide(
       makeSilentRuntimeLayer(cliInput, {
         openCodeRunner,
@@ -438,6 +449,7 @@ const runReview = (
 const runReviewScenario = ({
   opencode,
   featureContent,
+  priorFeatureContent,
   envOverrides = () => ({}),
   buildThreadsResponse = () => Response.json({ value: [] }),
   buildPullRequestResponse = () =>
@@ -451,6 +463,7 @@ const runReviewScenario = ({
 }: {
   readonly opencode: ReviewScripts
   readonly featureContent?: string | undefined
+  readonly priorFeatureContent?: string
   readonly envOverrides?: (fixture: FixtureRepo) => Record<string, string>
   readonly buildThreadsResponse?: (fixture: FixtureRepo) => Response
   readonly buildPullRequestResponse?: (fixture: FixtureRepo) => Response
@@ -463,7 +476,7 @@ const runReviewScenario = ({
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const fixture = yield* withTempRepo(() => createFixtureRepo(featureContent))
+      const fixture = yield* withTempRepo(() => createFixtureRepo(featureContent, priorFeatureContent))
       let prompt: string | undefined
       let summaryPrompt: string | undefined
 
@@ -495,21 +508,31 @@ const runReviewScenario = ({
         ...envOverrides(fixture),
       }
 
-      const exitCode = yield* runReview(fixture.repoDir, configEnv, fetchMock, opencode, (value, pass) => {
-        if (!capturePrompt) {
-          return
-        }
+      const diffCommands: ExecuteGitInput[] = []
 
-        if (pass === "review") {
-          prompt = value
+      const exitCode = yield* runReview(
+        fixture.repoDir,
+        configEnv,
+        fetchMock,
+        opencode,
+        (value, pass) => {
+          if (!capturePrompt) {
+            return
+          }
 
-          return
-        }
+          if (pass === "review") {
+            prompt = value
 
-        summaryPrompt = value
-      })
+            return
+          }
+
+          summaryPrompt = value
+        },
+        diffCommands,
+      )
 
       return {
+        diffCommands,
         calls,
         exitCode,
         fixture,
@@ -1152,6 +1175,7 @@ describe("e2e", () => {
           ]),
       })
 
+      expect(result.diffCommands).toEqual([])
       expect(result.exitCode).toBe(0)
       expect(result.calls.filter((call) => call.init?.method === "PATCH")).toEqual([])
       expect(result.calls.filter((call) => call.init?.method === "POST")).toEqual([])
@@ -1187,6 +1211,8 @@ describe("e2e", () => {
   it.effect("keeps untouched older managed findings in the follow-up summary", () =>
     Effect.gen(function* () {
       const result = yield* runReviewScenario({
+        priorFeatureContent: "export const prior = true\n",
+        capturePrompt: true,
         opencode: {
           review: {
             type: "success",
@@ -1200,15 +1226,15 @@ describe("e2e", () => {
         envOverrides: ({ featureSha }: FixtureRepo) => ({
           SYSTEM_PULLREQUEST_SOURCECOMMITID: featureSha,
         }),
-        buildThreadsResponse: ({ mainSha }) =>
+        buildThreadsResponse: ({ mainSha, reviewedSha }) =>
           makeThreadsResponse([
             makeManagedSummaryThread(
               makeManagedReviewState({
-                reviewedCommit: mainSha,
+                reviewedCommit: reviewedSha,
                 pullRequestBaseRef: mainSha,
                 reviewHistory: [
                   {
-                    reviewedCommit: mainSha,
+                    reviewedCommit: reviewedSha,
                     reviewMode: "full",
                     model: "openai/gpt-5.4",
                     buildNumber: "99",
@@ -1225,7 +1251,7 @@ describe("e2e", () => {
               title: "Previous finding",
               body: "This older issue is still open.",
               filePath: "src/other.ts",
-              line: 20,
+              line: 1,
             }),
           ]),
       })
@@ -1233,6 +1259,12 @@ describe("e2e", () => {
       const summaryUpdate = result.calls.find((call) => call.url.endsWith("/threads/1/comments/10?api-version=7.1"))
       const summaryContent = parseRequestBody(summaryUpdate?.init?.body).content
 
+      expect(result.fixture.reviewedSha).not.toBe(result.fixture.mainSha)
+      expect(result.prompt).toContain('"changedFiles":[{"path":"src/example.ts"}]')
+      expect(result.diffCommands.map((command) => command.args.slice(-2))).toEqual([
+        [result.fixture.reviewedSha, result.fixture.featureSha],
+        [result.fixture.reviewedSha, result.fixture.featureSha],
+      ])
       expect(result.exitCode).toBe(0)
       expect(summaryContent).toContain("Verdict: **concerns**")
       expect(summaryContent).toContain(
@@ -1519,7 +1551,7 @@ describe("e2e", () => {
       expect(prompt).toContain('"path":"src/example.ts"')
       expect(prompt).toContain("git diff --find-renames --no-ext-diff --no-textconv")
       expect(prompt).toContain(`"baseRef":"${fixture.targetSha}"`)
-      expect(prompt).toContain('"headRef":"HEAD"')
+      expect(prompt).toContain(`"headRef":"${fixture.headSha}"`)
       expect(prompt).not.toContain("open-azdo.yaml")
     }),
   )

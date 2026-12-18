@@ -186,7 +186,15 @@ describe("thread reconciliation", () => {
       inlineFindings: [currentFinding],
       resolvedManagedFindingIds: [],
       reviewMode: "follow-up",
-      scopedChangedLinesByFile: new Map([["src/example.ts", new Set([2, 5])]]),
+      scopedChangedLinesByFile: new Map([
+        [
+          "src/example.ts",
+          [
+            { start: 2, end: 2 },
+            { start: 5, end: 5 },
+          ],
+        ],
+      ]),
       scopedDeletedLinesByFile: new Map(),
     })
 
@@ -218,8 +226,8 @@ describe("thread reconciliation", () => {
         BOT_ID,
       ),
       scopedChangedLinesByFile: new Map([
-        ["src/example.ts", new Set([5])],
-        ["src/other.ts", new Set([99])],
+        ["src/example.ts", [{ start: 5, end: 5 }]],
+        ["src/other.ts", [{ start: 99, end: 99 }]],
       ]),
       scopedDeletedLinesByFile: new Map(),
       reviewResult: {
@@ -286,7 +294,7 @@ describe("thread reconciliation", () => {
       resolvedManagedFindingIds: [ThreadId.make(3)],
       reviewMode: "follow-up",
       scopedChangedLinesByFile: new Map(),
-      scopedDeletedLinesByFile: new Map([[filePath, new Set([line])]]),
+      scopedDeletedLinesByFile: new Map([[filePath, [{ start: line, end: line }]]]),
     })
 
     expect(actions.map((action) => action.type)).toEqual(["close-thread", "upsert-summary"])
@@ -315,7 +323,7 @@ describe("thread reconciliation", () => {
         BOT_ID,
       ),
       scopedChangedLinesByFile: new Map(),
-      scopedDeletedLinesByFile: new Map([["src/example.ts", new Set([41])]]),
+      scopedDeletedLinesByFile: new Map([["src/example.ts", [{ start: 41, end: 41 }]]]),
       reviewResult: {
         verdict: "pass",
         findings: [],
@@ -372,7 +380,7 @@ describe("thread reconciliation", () => {
       inlineFindings: [linkedFinding],
       resolvedManagedFindingIds: [ThreadId.make(999), ThreadId.make(2), ThreadId.make(3), ThreadId.make(3)],
       reviewMode: "full",
-      scopedChangedLinesByFile: new Map([["src/example.ts", new Set([2, 3])]]),
+      scopedChangedLinesByFile: new Map([["src/example.ts", [{ start: 2, end: 3 }]]]),
       scopedDeletedLinesByFile: new Map(),
     })
 
@@ -408,8 +416,6 @@ describe("thread reconciliation", () => {
       inlineFindings: [makeReviewFinding()],
       resolvedManagedFindingIds: [],
       reviewMode: "skipped",
-      scopedChangedLinesByFile: new Map([["src/example.ts", new Set([2])]]),
-      scopedDeletedLinesByFile: new Map(),
     })
 
     expect(actions).toHaveLength(1)

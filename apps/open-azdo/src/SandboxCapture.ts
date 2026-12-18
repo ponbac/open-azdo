@@ -5,7 +5,7 @@ import { DateTime, Effect, type Types } from "effect"
 
 import { AzureDevOpsClient, createAzureContext } from "@open-azdo/azdo/client"
 import { withoutAzureDevOpsCredentials, type OpenCodeRunResult } from "@open-azdo/core/opencode"
-import { compressChangedLines, splitDiffByFile } from "@open-azdo/core/git"
+import { captureDiff, resolvePullRequestRange } from "@open-azdo/core/git"
 import { planReviewWorkflow, type PlannedReviewWorkflow, type ReviewWorkflowConfig } from "@open-azdo/workflows/review"
 import {
   decodeSandboxCapture,
@@ -57,11 +57,13 @@ const captureOpenCodeResult = (result: OpenCodeRunResult) => {
 const buildSandboxCapture = ({
   config,
   planned,
+  diff,
   workspaceMode,
   capturedAt,
 }: {
   readonly config: SandboxCaptureConfig["Service"]
   readonly planned: PlannedReviewWorkflow
+  readonly diff: SandboxCapture["diff"]
   readonly workspaceMode: "provided" | "temporary"
   readonly capturedAt: string
 }) => {
@@ -89,7 +91,7 @@ const buildSandboxCapture = ({
   }
 
   const review: Types.Mutable<SandboxCapture["review"]> = {
-    mode: planned.reviewMode,
+    mode: planned.scope.reviewMode,
     summaryPass,
     summaryState: planned.summaryState,
     summaryContent: planned.summaryContent,
@@ -128,18 +130,7 @@ const buildSandboxCapture = ({
       metadata: planned.metadata,
       workItems: [...planned.connectedWorkItems],
       baselineThreads: [...planned.existingThreads],
-      diff: {
-        baseRef: planned.fullPullRequestDiff.baseRef,
-        headRef: planned.fullPullRequestDiff.headRef,
-        diffText: planned.fullPullRequestDiff.diffText,
-        files: splitDiffByFile(planned.fullPullRequestDiff.diffText).map((file) => ({
-          path: file.path,
-          patch: file.patch,
-          changedLineRanges: compressChangedLines(
-            planned.fullPullRequestDiff.changedLinesByFile.get(file.path) ?? new Set(),
-          ),
-        })),
-      },
+      diff,
       review,
     }),
     actions,
@@ -181,12 +172,20 @@ export const executeSandboxCapture = Effect.scoped(
       plannedConfig.targetBranch = metadata.targetRefName
     }
 
-    const planned = yield* planReviewWorkflow(plannedConfig, azureContext, undefined)
+    // Fail before invoking the model if the full patch cannot fit in a sandbox capture.
+    const range = yield* resolvePullRequestRange({
+      workspace: preparedWorkspace.path,
+      targetBranch: metadata.targetRefName,
+    })
+
+    const diff = yield* captureDiff({ workspace: preparedWorkspace.path, ...range })
+    const planned = yield* planReviewWorkflow(plannedConfig, azureContext, range)
     const capturedAt = DateTime.formatIso(yield* DateTime.now)
 
     const { actions, capture } = buildSandboxCapture({
       config,
       planned,
+      diff,
       workspaceMode: preparedWorkspace.mode,
       capturedAt,
     })
@@ -206,7 +205,7 @@ export const executeSandboxCapture = Effect.scoped(
       status: "ok",
       output: config.output,
       verdict: planned.output.verdict,
-      reviewMode: planned.reviewMode,
+      reviewMode: planned.scope.reviewMode,
       actionCount: actions.length,
     }
 

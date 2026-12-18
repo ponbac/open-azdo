@@ -6,7 +6,7 @@ import { Effect, Redacted } from "effect"
 
 import { type PullRequestMetadata } from "@open-azdo/azdo/client"
 import { MissingGitHistoryError } from "@open-azdo/core/errors"
-import { GitExec, resolvePullRequestDiff, resolveReviewedSourceCommit } from "@open-azdo/core/git"
+import { GitExec, resolvePullRequestRange, resolveReviewedSourceCommit } from "@open-azdo/core/git"
 
 /** A validated caller-owned checkout or a temporary checkout owned by the current scope. */
 export type PreparedSandboxWorkspace = {
@@ -98,7 +98,7 @@ const validateWorkspace = ({
   readonly sourceCommitId: string | undefined
 }) =>
   Effect.all([
-    resolvePullRequestDiff({
+    resolvePullRequestRange({
       workspace,
       targetBranch,
     }),
